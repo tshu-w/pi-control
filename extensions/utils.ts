@@ -1,7 +1,52 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { setImmediate } from "node:timers/promises";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { StringEnum } from "@earendil-works/pi-ai";
+import { getAgentDir, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+
+export function stringEnum<const T extends readonly string[]>(
+	values: T,
+	options?: { description?: string; default?: T[number] },
+) {
+	return Type.Unsafe<T[number]>(StringEnum(values, options));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseJsonRecord(line: string): Record<string, unknown> | null {
+	try {
+		const parsed: unknown = JSON.parse(line);
+		return isRecord(parsed) ? parsed : null;
+	} catch {
+		return null;
+	}
+}
+
+function extractFirstText(content: unknown, maxLen: number): string | undefined {
+	if (typeof content === "string") return content.slice(0, maxLen);
+	if (!Array.isArray(content)) return undefined;
+	for (const part of content) {
+		if (isRecord(part) && part.type === "text" && typeof part.text === "string") {
+			return part.text.slice(0, maxLen);
+		}
+	}
+	return undefined;
+}
+
+function extractAllText(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	const parts: string[] = [];
+	for (const part of content) {
+		if (isRecord(part) && part.type === "text" && typeof part.text === "string") {
+			parts.push(part.text);
+		}
+	}
+	return parts.join(" ");
+}
 
 export function getSessionsDir(): string {
 	return path.join(getAgentDir(), "sessions");
@@ -69,7 +114,7 @@ export async function scanSessions(
 		if (lowerKw && !raw.toLowerCase().includes(lowerKw)) continue;
 
 		const lines = raw.split("\n");
-		let header: any = null;
+		let header: { id?: string; timestamp?: string; cwd?: string } | null = null;
 		let sessionName: string | undefined;
 		let firstUserMsg: string | undefined;
 		let skip = false;
@@ -81,21 +126,19 @@ export async function scanSessions(
 			seen++;
 			if (seen > 50) break;
 			if (header && firstUserMsg) break;
-			let entry: any;
-			try { entry = JSON.parse(line); } catch { continue; }
+			const entry = parseJsonRecord(line);
+			if (!entry) continue;
 
 			if (entry.type === "session") {
-				header = entry;
+				header = {
+					id: typeof entry.id === "string" ? entry.id : undefined,
+					timestamp: typeof entry.timestamp === "string" ? entry.timestamp : undefined,
+					cwd: typeof entry.cwd === "string" ? entry.cwd : undefined,
+				};
 				if (filterCwd && header.cwd !== filterCwd) { skip = true; break; }
 			}
-			if (!firstUserMsg && entry.type === "message" && entry.message?.role === "user") {
-				const content = entry.message.content;
-				if (typeof content === "string") firstUserMsg = content.slice(0, 300);
-				else if (Array.isArray(content)) {
-					for (const c of content) {
-						if (c.type === "text") { firstUserMsg = c.text.slice(0, 300); break; }
-					}
-				}
+			if (!firstUserMsg && entry.type === "message" && isRecord(entry.message) && entry.message.role === "user") {
+				firstUserMsg = extractFirstText(entry.message.content, 300);
 			}
 		}
 		if (skip) continue;
@@ -105,11 +148,10 @@ export async function scanSessions(
 		// including an empty name that explicitly clears the title.
 		for (let i = lines.length - 1; i >= 0; i--) {
 			if (signal?.aborted) throw new Error("Session search cancelled.");
-			const line = lines[i];
+			const line = lines[i]!;
 			if (!line.includes("session_info")) continue;
-			let entry: any;
-			try { entry = JSON.parse(line); } catch { continue; }
-			if (entry.type !== "session_info") continue;
+			const entry = parseJsonRecord(line);
+			if (!entry || entry.type !== "session_info") continue;
 			sessionName = typeof entry.name === "string" ? entry.name.trim() || undefined : undefined;
 			break;
 		}
@@ -121,10 +163,12 @@ export async function scanSessions(
 				if (signal?.aborted) throw new Error("Session search cancelled.");
 				if (snippets.length >= 3) break;
 				if (!line.toLowerCase().includes(lowerKw)) continue;
-				let entry: any;
-				try { entry = JSON.parse(line); } catch { continue; }
+				const entry = parseJsonRecord(line);
+				if (!entry) continue;
 				const text = getEntryText(entry);
-				const role = entry.type === "message" ? (entry.message?.role ?? entry.type) : entry.type;
+				const role = entry.type === "message" && isRecord(entry.message) && typeof entry.message.role === "string"
+					? entry.message.role
+					: typeof entry.type === "string" ? entry.type : "entry";
 				if (!text || !text.toLowerCase().includes(lowerKw)) continue;
 				const idx = text.toLowerCase().indexOf(lowerKw);
 				const start = Math.max(0, idx - 40);
@@ -135,7 +179,7 @@ export async function scanSessions(
 			if (snippets.length === 0) {
 				const metaHit =
 					(sessionName && sessionName.toLowerCase().includes(lowerKw)) ||
-					(header?.cwd && String(header.cwd).toLowerCase().includes(lowerKw)) ||
+					(header?.cwd && header.cwd.toLowerCase().includes(lowerKw)) ||
 					(firstUserMsg && firstUserMsg.toLowerCase().includes(lowerKw));
 				if (!metaHit) continue;
 				snippets = undefined;
@@ -156,37 +200,32 @@ export async function scanSessions(
 	return results;
 }
 
-export function getEntryText(entry: any): string {
+export function getEntryText(entry: SessionEntry | Record<string, unknown>): string {
 	switch (entry.type) {
 		case "message": {
-			const msg = entry.message;
+			const msg = "message" in entry && isRecord(entry.message) ? entry.message : null;
 			if (!msg) return "";
-			if (msg.role === "toolResult" && PI_CONTROL_TOOL_NAMES.has(msg.toolName)) return "";
-			const content = msg.content;
-			if (typeof content === "string") return content;
-			if (Array.isArray(content)) {
-				return content.filter((c: any) => c.type === "text").map((c: any) => c.text).join(" ");
-			}
-			return "";
+			if (msg.role === "toolResult" && typeof msg.toolName === "string" && PI_CONTROL_TOOL_NAMES.has(msg.toolName)) return "";
+			return extractAllText(msg.content);
 		}
 		case "compaction":
 		case "branch_summary":
-			return entry.summary ?? "";
+			return "summary" in entry && typeof entry.summary === "string" ? entry.summary : "";
 		case "custom_message":
-			return typeof entry.content === "string" ? entry.content : "";
+			return "content" in entry && typeof entry.content === "string" ? entry.content : "";
 		default:
 			return "";
 	}
 }
 
-export function formatEntryPreview(entry: any): string {
-	const id = entry.id as string;
-	const ts = (entry.timestamp as string)?.slice(0, 19) ?? "";
+export function formatEntryPreview(entry: SessionEntry): string {
+	const id = entry.id;
+	const ts = typeof entry.timestamp === "string" ? entry.timestamp.slice(0, 19) : "";
 	switch (entry.type) {
 		case "message": {
 			const msg = entry.message;
 			if (!msg) return `[${id}] ${ts} message: (empty)`;
-			const role = msg.role as string;
+			const role = msg.role;
 			let preview = "";
 			if (role === "user" || role === "assistant") {
 				const content = msg.content;
@@ -211,11 +250,11 @@ export function formatEntryPreview(entry: any): string {
 		case "thinking_level_change":
 			return `[${id}] ${ts} thinking: ${entry.thinkingLevel}`;
 		case "compaction": {
-			const s = (entry.summary as string) ?? "";
+			const s = entry.summary ?? "";
 			return `[${id}] ${ts} compaction: ${s.slice(0, 80)}${s.length > 80 ? "..." : ""}`;
 		}
 		case "branch_summary": {
-			const s = (entry.summary as string) ?? "";
+			const s = entry.summary ?? "";
 			return `[${id}] ${ts} branch_summary: ${s.slice(0, 80)}${s.length > 80 ? "..." : ""}`;
 		}
 		case "label":

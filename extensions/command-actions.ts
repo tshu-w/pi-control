@@ -33,7 +33,7 @@ interface CommandState {
 	 *  It is the first extension input after the command finishes (`ready`),
 	 *  and the input handler drops it when the action did not happen. */
 	followUp: { ready: boolean; drop: boolean } | null;
-	runner: any;
+	runner: ExtensionRunner | null;
 }
 
 interface CommandRegistry {
@@ -83,7 +83,7 @@ function busyReason(state: CommandState): string | undefined {
 	if (state.pending) return `a ${actionLabel(state.pending)} is already scheduled`;
 	return undefined;
 }
-export function getRunner(owner: CommandOwner): any { return stateFor(owner)?.runner ?? null; }
+export function getRunner(owner: CommandOwner): ExtensionRunner | null { return stateFor(owner)?.runner ?? null; }
 
 function enqueue(owner: CommandOwner, action: PendingAction): { ok: true } | { ok: false; reason: string } {
 	const state = stateFor(owner, true)!;
@@ -96,10 +96,10 @@ function enqueue(owner: CommandOwner, action: PendingAction): { ok: true } | { o
 export interface ScheduleParams {
 	action: PendingAction;
 	successText: string;
-	details?: Record<string, any>;
+	details?: Record<string, unknown>;
 }
 
-export function scheduleAction(owner: CommandOwner, params: ScheduleParams): { content: Array<{ type: "text"; text: string }>; details: Record<string, any>; terminate: true } {
+export function scheduleAction(owner: CommandOwner, params: ScheduleParams): { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown>; terminate: true } {
 	const queued = enqueue(owner, params.action);
 	if (!queued.ok) {
 		throw new Error(`Cannot schedule this change: ${queued.reason}. Try again after it takes effect.`);
@@ -243,7 +243,7 @@ export function registerBridge(pi: ExtensionAPI): void {
 		if (event.source !== "extension") return;
 		const state = stateFor(ctx);
 		const followUp = state?.followUp;
-		if (!followUp?.ready) return;
+		if (!state || !followUp?.ready) return;
 		state.followUp = null;
 		if (followUp.drop) return { action: "handled" };
 	});
@@ -273,7 +273,7 @@ async function runAction(ctx: ExtensionCommandContext, action: Exclude<PendingAc
 	};
 	const withMessage = (message: string | undefined) => {
 		if (!message) return undefined;
-		return async (newCtx: any) => {
+		return async (newCtx: { sendUserMessage(text: string): Promise<void> }) => {
 			await newCtx.sendUserMessage(message);
 		};
 	};

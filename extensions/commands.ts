@@ -4,13 +4,12 @@
  * output is returned as the tool result.
  */
 
-import { StringEnum } from "@earendil-works/pi-ai";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { getRunner, scheduleRawOp, clearPendingRawOp } from "./command-actions.js";
 import { formatExpandHint, renderCollapsed, renderToolCall } from "./render-call.js";
-import { clampLimit } from "./utils.js";
+import { clampLimit, stringEnum } from "./utils.js";
 import { isOutputTruncated, splitTruncationFooter, styleToolOutput, withToolOutputContract } from "./tool-output.js";
 
 const OP_LABELS: Record<string, string> = {
@@ -42,17 +41,17 @@ interface Capture {
 }
 
 interface MediatedContext {
-	ctx: any;
+	ctx: ExtensionCommandContext;
 	clearOwnPendingRawOp(): boolean;
 	getTransitionRequest(): DeferredTransitionRequested | null;
 }
 
-function mediateCtx(ctx: any, capture: Capture): MediatedContext {
+function mediateCtx(ctx: ExtensionCommandContext, capture: Capture): MediatedContext {
 	const hasUI: boolean = !!ctx?.hasUI;
 	let rawOpToken: symbol | null = null;
 	let transitionRequest: DeferredTransitionRequested | null = null;
 
-	const scheduleTransition = (op: string, runner: (commandCtx: any) => Promise<{ cancelled?: boolean } | void>): never => {
+	const scheduleTransition = (op: string, runner: (commandCtx: ExtensionCommandContext) => Promise<{ cancelled?: boolean } | void>): never => {
 		const result = scheduleRawOp(ctx, OP_LABELS[op]!, runner);
 		if (!result.ok) {
 			transitionRequest = new DeferredTransitionRequested(op, result.reason);
@@ -63,42 +62,42 @@ function mediateCtx(ctx: any, capture: Capture): MediatedContext {
 		throw transitionRequest;
 	};
 
-	const mediatedUI = Object.create(ctx.ui ?? null);
+	const mediatedUI: ExtensionCommandContext["ui"] = Object.create(ctx.ui ?? null);
 	mediatedUI.notify = (message: string, type: "info" | "warning" | "error" = "info") => {
 		if (capture.notifications.length < MAX_CAPTURE_ITEMS) {
 			capture.notifications.push({ level: type, message: String(message) });
 		}
 	};
-	mediatedUI.select = async (...args: any[]) => {
+	mediatedUI.select = async (...args) => {
 		if (!hasUI) throw new InteractiveUIUnavailable("ui.select");
 		return ctx.ui.select(...args);
 	};
-	mediatedUI.confirm = async (...args: any[]) => {
+	mediatedUI.confirm = async (...args) => {
 		if (!hasUI) throw new InteractiveUIUnavailable("ui.confirm");
 		return ctx.ui.confirm(...args);
 	};
-	mediatedUI.input = async (...args: any[]) => {
+	mediatedUI.input = async (...args) => {
 		if (!hasUI) throw new InteractiveUIUnavailable("ui.input");
 		return ctx.ui.input(...args);
 	};
-	mediatedUI.custom = async (...args: any[]) => {
+	mediatedUI.custom = async (...args) => {
 		if (!hasUI) throw new InteractiveUIUnavailable("ui.custom");
 		return ctx.ui.custom(...args);
 	};
-	mediatedUI.editor = async (...args: any[]) => {
+	mediatedUI.editor = async (...args) => {
 		if (!hasUI) throw new InteractiveUIUnavailable("ui.editor");
 		return ctx.ui.editor(...args);
 	};
 
-	const mediated: any = Object.create(ctx);
-	const override = (name: string, value: any) => {
+	const mediated: ExtensionCommandContext = Object.create(ctx);
+	const override = <K extends keyof ExtensionCommandContext>(name: K, value: ExtensionCommandContext[K]) => {
 		Object.defineProperty(mediated, name, { value, writable: true, configurable: true, enumerable: true });
 	};
 	override("ui", mediatedUI);
-	override("newSession", (opts?: any) => scheduleTransition("newSession", (c) => c.newSession(opts)));
-	override("fork", (entryId: string, opts?: any) => scheduleTransition("fork", (c) => c.fork(entryId, opts)));
-	override("switchSession", (sessionPath: string, opts?: any) => scheduleTransition("switchSession", (c) => c.switchSession(sessionPath, opts)));
-	override("navigateTree", (targetId: string, opts?: any) => scheduleTransition("navigateTree", (c) => c.navigateTree(targetId, opts)));
+	override("newSession", (opts) => scheduleTransition("newSession", (c) => c.newSession(opts)));
+	override("fork", (entryId, opts) => scheduleTransition("fork", (c) => c.fork(entryId, opts)));
+	override("switchSession", (sessionPath, opts) => scheduleTransition("switchSession", (c) => c.switchSession(sessionPath, opts)));
+	override("navigateTree", (targetId, opts) => scheduleTransition("navigateTree", (c) => c.navigateTree(targetId, opts)));
 	override("reload", () => scheduleTransition("reload", (c) => c.reload()));
 	return {
 		ctx: mediated,
@@ -129,7 +128,7 @@ export function registerCommandsRouter(pi: ExtensionAPI) {
 			"Use sessions, tree, and models directly for their respective operations.",
 		],
 		parameters: Type.Object({
-			action: StringEnum(["list", "run"] as const, { description: "Action to perform" }),
+			action: stringEnum(["list", "run"] as const, { description: "Action to perform" }),
 			name: Type.Optional(Type.String({ description: "Command name for run, without the leading slash. Required for run." })),
 			args: Type.Optional(Type.String({ description: "Argument string for run, passed verbatim to the command handler (default: empty)." })),
 			filter: Type.Optional(Type.String({ description: "Case-insensitive substring filter on command names and descriptions for list." })),

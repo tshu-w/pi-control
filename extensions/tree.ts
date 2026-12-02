@@ -1,9 +1,8 @@
 import { setImmediate } from "node:timers/promises";
-import { StringEnum } from "@earendil-works/pi-ai";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, SessionEntry, SessionTreeNode } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { clampLimit, formatEntryPreview, getEntryText } from "./utils.js";
+import { clampLimit, formatEntryPreview, getEntryText, stringEnum } from "./utils.js";
 import { scheduleAction } from "./command-actions.js";
 import { registerCompaction, scheduleCompaction } from "./compaction.js";
 import { buildGroupedOverview, renderGroupedOverview } from "./grouped.js";
@@ -29,7 +28,7 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 			"tree with action='navigate' or 'fork' takes effect after the current turn; finish your turn after calling it.",
 		],
 		parameters: Type.Object({
-			action: StringEnum(["list", "search", "labels", "set_label", "navigate", "fork", "compact"] as const, {
+			action: stringEnum(["list", "search", "labels", "set_label", "navigate", "fork", "compact"] as const, {
 				description: "Action to perform",
 			}),
 			entryId: Type.Optional(Type.String({ description: "Entry ID for navigate, fork, or set_label. Required for these actions; fork requires a user-message entry." })),
@@ -38,8 +37,8 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 			summarize: Type.Optional(Type.Boolean({ description: "Summarize the abandoned branch for navigate (default: false)." })),
 			customInstructions: Type.Optional(Type.String({ description: "Summarization instructions for navigate or compact." })),
 			keyword: Type.Optional(Type.String({ description: "Case-insensitive keyword for search across the entire Session tree. Required for search." })),
-			scope: Type.Optional(StringEnum(["branch", "all"] as const, { description: "Scope for list (default: branch). branch shows current-branch entries; all shows a Session-wide branch overview." })),
-			filter: Type.Optional(StringEnum(["default", "user-only", "no-tools", "labeled-only", "all"] as const, {
+			scope: Type.Optional(stringEnum(["branch", "all"] as const, { description: "Scope for list (default: branch). branch shows current-branch entries; all shows a Session-wide branch overview." })),
+			filter: Type.Optional(stringEnum(["default", "user-only", "no-tools", "labeled-only", "all"] as const, {
 				description: "Entry filter for list with scope=branch (default: default). default hides settings entries; user-only shows user messages; no-tools hides settings entries and tool results; labeled-only shows labeled entries; all shows everything.",
 			})),
 			types: Type.Optional(Type.Array(Type.String(), { description: "Entry types for list with scope=branch, such as message or compaction. Overrides filter." })),
@@ -134,7 +133,7 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 						const tree = ctx.sessionManager.getTree();
 						const branchEntries = ctx.sessionManager.getBranch();
 						const getLabel = (id: string) => ctx.sessionManager.getLabel(id);
-						const overview = buildGroupedOverview(tree as any[], branchEntries as any[], getLabel, offset, limit);
+						const overview = buildGroupedOverview(tree, branchEntries, getLabel, offset, limit);
 						if (!overview) {
 							return {
 								content: [{ type: "text", text: "No entries in session." }],
@@ -157,14 +156,14 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 						};
 					}
 
-					let entries = ctx.sessionManager.getBranch() as any[];
+					let entries = ctx.sessionManager.getBranch();
 
 					if (params.types && params.types.length > 0) {
 						const typeSet = new Set(params.types);
-						entries = entries.filter((e: any) => typeSet.has(e.type));
+						entries = entries.filter((e) => typeSet.has(e.type));
 					} else {
 						const filterMode = params.filter ?? "default";
-						entries = entries.filter((e: any) => {
+						entries = entries.filter((e) => {
 							switch (filterMode) {
 								case "user-only":
 									return e.type === "message" && e.message?.role === "user";
@@ -191,7 +190,7 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 						};
 					}
 
-					const lines = page.map((e: any) => {
+					const lines = page.map((e) => {
 						const preview = formatEntryPreview(e);
 						const label = ctx.sessionManager.getLabel(e.id);
 						return label ? `${preview}  @${label}` : preview;
@@ -219,9 +218,9 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 					if (signal?.aborted) throw new Error("Tree search cancelled.");
 
 					const tree = ctx.sessionManager.getTree();
-					const branchIds = new Set(ctx.sessionManager.getBranch().map((e: any) => e.id));
-					const allEntries: any[] = [];
-					const walkStack: any[] = [...(tree ?? [])];
+					const branchIds = new Set(ctx.sessionManager.getBranch().map((e) => e.id));
+					const allEntries: SessionEntry[] = [];
+					const walkStack: SessionTreeNode[] = [...(tree ?? [])];
 					while (walkStack.length > 0) {
 						if (allEntries.length % 100 === 0) await setImmediate();
 						if (signal?.aborted) throw new Error("Tree search cancelled.");
@@ -277,14 +276,13 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 					const limit = clampLimit(params.limit, 20, 200);
 					const offset = Math.max(0, Math.trunc(params.offset ?? 0));
 					const entries = ctx.sessionManager.getEntries();
-					const branchIds = new Set(ctx.sessionManager.getBranch().map((e: any) => e.id));
+					const branchIds = new Set(ctx.sessionManager.getBranch().map((e) => e.id));
 					const labeled: Array<{ id: string; label: string; preview: string; onBranch: boolean }> = [];
 
 					for (const entry of entries) {
-						const e = entry as any;
-						const label = ctx.sessionManager.getLabel(e.id);
+						const label = ctx.sessionManager.getLabel(entry.id);
 						if (label) {
-							labeled.push({ id: e.id, label, preview: formatEntryPreview(e), onBranch: branchIds.has(e.id) });
+							labeled.push({ id: entry.id, label, preview: formatEntryPreview(entry), onBranch: branchIds.has(entry.id) });
 						}
 					}
 
@@ -334,7 +332,7 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 
 					const allEntries = ctx.sessionManager.getEntries();
 					for (const e of allEntries) {
-						const eid = (e as any).id;
+						const eid = e.id;
 						if (eid === params.entryId) continue;
 						if (ctx.sessionManager.getLabel(eid) === params.label) {
 							throw new Error(`Label "${params.label}" already used by [${eid}]. Choose a different label.`);

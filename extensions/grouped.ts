@@ -1,8 +1,6 @@
-export interface TreeNode {
-	entry: { id: string; [key: string]: any };
-	children: TreeNode[];
-	label?: string;
-}
+import type { SessionEntry, SessionTreeNode } from "@earendil-works/pi-coding-agent";
+
+export type TreeNode = SessionTreeNode;
 
 export interface EntrySummary {
 	id: string;
@@ -50,23 +48,25 @@ function inline(text: string, max = 80): string {
 	return text.replace(/\n/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
-function summarizeContent(content: any): string {
+function summarizeContent(content: unknown): string {
 	if (typeof content === "string") return inline(content);
 	if (!Array.isArray(content)) return "";
 
 	const textParts: string[] = [];
 	for (const part of content) {
-		if (part?.type === "text" && typeof part.text === "string") {
-			textParts.push(part.text);
+		if (typeof part !== "object" || part === null) continue;
+		const item = part as { type?: unknown; text?: unknown; name?: unknown };
+		if (item.type === "text" && typeof item.text === "string") {
+			textParts.push(item.text);
 		}
-		if (part?.type === "toolCall" && typeof part.name === "string") {
-			return `[tool: ${part.name}]`;
+		if (item.type === "toolCall" && typeof item.name === "string") {
+			return `[tool: ${item.name}]`;
 		}
 	}
 	return inline(textParts.join(" "));
 }
 
-function getEntryKind(entry: any): string {
+function getEntryKind(entry: SessionEntry): string {
 	switch (entry.type) {
 		case "message":
 			return entry.message?.role ?? "message";
@@ -77,7 +77,7 @@ function getEntryKind(entry: any): string {
 	}
 }
 
-function getEntryPreview(entry: any): string {
+function getEntryPreview(entry: SessionEntry): string {
 	switch (entry.type) {
 		case "message": {
 			const msg = entry.message;
@@ -85,7 +85,7 @@ function getEntryPreview(entry: any): string {
 			if (msg.role === "toolResult") {
 				return `[${msg.toolName ?? "tool"}] ${msg.isError ? "ERROR" : "OK"}`;
 			}
-			return summarizeContent(msg.content);
+			return "content" in msg ? summarizeContent(msg.content) : "";
 		}
 		case "branch_summary":
 		case "compaction":
@@ -107,7 +107,7 @@ function getEntryPreview(entry: any): string {
 	}
 }
 
-function summarizeEntry(entry: any, label?: string): EntrySummary {
+function summarizeEntry(entry: SessionEntry, label?: string): EntrySummary {
 	const timestamp = typeof entry.timestamp === "string" ? entry.timestamp : "";
 	const result: EntrySummary = {
 		id: entry.id,
@@ -120,8 +120,8 @@ function summarizeEntry(entry: any, label?: string): EntrySummary {
 	return result;
 }
 
-function getTimestampValue(entry: any): number {
-	if (!entry?.timestamp) return 0;
+function getTimestampValue(entry: SessionEntry): number {
+	if (!entry.timestamp) return 0;
 	const value = Date.parse(entry.timestamp);
 	return Number.isFinite(value) ? value : 0;
 }
@@ -180,15 +180,15 @@ function summarizeSideBranch(familyRoot: TreeNode): SideBranchSummary {
 }
 
 export function buildGroupedOverview(
-	roots: TreeNode[],
-	currentBranchEntries: any[],
+	roots: SessionTreeNode[],
+	currentBranchEntries: SessionEntry[],
 	getLabel: ((id: string) => string | undefined) | undefined,
 	offset = 0,
 	limit = 20,
 ): GroupedOverview | null {
 	if (currentBranchEntries.length === 0) return null;
 
-	const currentBranchIds = new Set(currentBranchEntries.map((e: any) => e.id));
+	const currentBranchIds = new Set(currentBranchEntries.map((e) => e.id));
 	const byId = indexTree(roots);
 
 	const forkPoints: ForkPointGroup[] = [];
@@ -220,7 +220,7 @@ export function buildGroupedOverview(
 	forkPoints.reverse();
 
 	const page = forkPoints.slice(offset, offset + limit);
-	const tipEntry = currentBranchEntries[currentBranchEntries.length - 1];
+	const tipEntry = currentBranchEntries[currentBranchEntries.length - 1]!;
 	const tipLabel = getLabel?.(tipEntry.id);
 
 	return {
@@ -265,14 +265,14 @@ export function renderGroupedOverview(overview: GroupedOverview): string[] {
 	}
 
 	for (let fi = 0; fi < fps.length; fi++) {
-		const fp = fps[fi];
+		const fp = fps[fi]!;
 		const isLastFp = fi === fps.length - 1 && !overview.hasMore;
 		const fpPrefix = isLastFp ? "└─ " : "├─ ";
 		const fpCont = isLastFp ? "   " : "│  ";
 
 		lines.push(`${fpPrefix}${fmtEntry(fp.forkEntry)}`);
 		for (let bi = 0; bi < fp.branches.length; bi++) {
-			const branch = fp.branches[bi];
+			const branch = fp.branches[bi]!;
 			const isLastBr = bi === fp.branches.length - 1;
 			const brPrefix = isLastBr ? "└─ " : "├─ ";
 			const nested = branch.nestedBranchCount > 0 ? `, ${branch.descendantLeafCount} leaves, ${branch.nestedBranchCount} nested` : "";

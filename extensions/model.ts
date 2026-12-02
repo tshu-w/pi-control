@@ -1,25 +1,27 @@
-import { StringEnum, type Usage } from "@earendil-works/pi-ai";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { Api, Model, SimpleStreamOptions, Usage } from "@earendil-works/pi-ai";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { formatExpandHint, renderCollapsed, renderToolCall } from "./render-call.js";
-import { clampLimit } from "./utils.js";
+import { clampLimit, stringEnum } from "./utils.js";
 import { scheduleDeferred } from "./command-actions.js";
 import { isOutputTruncated, splitTruncationFooter, styleToolOutput, withToolOutputContract } from "./tool-output.js";
 
 const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
-function scopedModels(ctx: any, available: any[]): any[] {
+function scopedModels(ctx: ExtensionContext, available: Model<Api>[]): Model<Api>[] {
 	return ctx.scopedModels.length > 0
-		? ctx.scopedModels.map((entry: any) => entry.model)
+		? ctx.scopedModels.map((entry) => entry.model)
 		: available;
 }
 
+type ResolveModelResult = { ok: true; model: Model<Api> } | { ok: false; error?: string };
+
 async function resolveModel(
-	ctx: any,
+	ctx: ExtensionContext,
 	provider: string | undefined,
 	modelId: string,
-): Promise<{ model: any | null; error?: string }> {
+): Promise<ResolveModelResult> {
 	const available = await ctx.modelRegistry.getAvailable();
 	const providerMap = new Map<string, string>();
 	for (const m of available) providerMap.set(m.provider.toLowerCase(), m.provider);
@@ -29,7 +31,7 @@ async function resolveModel(
 
 	if (resolvedProvider) {
 		const exact = ctx.modelRegistry.find(resolvedProvider, modelId);
-		if (exact) return { model: exact };
+		if (exact) return { ok: true, model: exact };
 	}
 
 	const slashIndex = modelId.indexOf("/");
@@ -39,7 +41,7 @@ async function resolveModel(
 		const canonical = providerMap.get(maybeProvider.toLowerCase());
 		if (canonical) {
 			if (resolvedProvider && resolvedProvider !== canonical) {
-				return { model: null, error: `Provider mismatch: provider=${resolvedProvider}, modelId=${modelId}.` };
+				return { ok: false, error: `Provider mismatch: provider=${resolvedProvider}, modelId=${modelId}.` };
 			}
 			resolvedProvider = canonical;
 			resolvedModelId = rest;
@@ -48,24 +50,24 @@ async function resolveModel(
 
 	if (resolvedProvider) {
 		const found = ctx.modelRegistry.find(resolvedProvider, resolvedModelId);
-		return { model: found ?? null };
+		return found ? { ok: true, model: found } : { ok: false };
 	}
 
-	const findMatches = (models: any[]) => models.filter((m: any) => m.id === resolvedModelId || `${m.provider}/${m.id}` === resolvedModelId);
+	const findMatches = (models: Model<Api>[]) => models.filter((m) => m.id === resolvedModelId || `${m.provider}/${m.id}` === resolvedModelId);
 	if (ctx.scopedModels.length > 0) {
 		const scopedMatches = findMatches(scopedModels(ctx, available));
-		if (scopedMatches.length === 1) return { model: scopedMatches[0] };
+		if (scopedMatches.length === 1) return { ok: true, model: scopedMatches[0]! };
 		if (scopedMatches.length > 1) {
-			return { model: null, error: `Ambiguous modelId "${modelId}" in scoped models. Candidates: ${scopedMatches.map(m => `${m.provider}/${m.id}`).join(", ")}. Use provider/modelId or pass provider.` };
+			return { ok: false, error: `Ambiguous modelId "${modelId}" in scoped models. Candidates: ${scopedMatches.map(m => `${m.provider}/${m.id}`).join(", ")}. Use provider/modelId or pass provider.` };
 		}
 	}
 
 	const matches = findMatches(available);
-	if (matches.length === 1) return { model: matches[0] };
+	if (matches.length === 1) return { ok: true, model: matches[0]! };
 	if (matches.length > 1) {
-		return { model: null, error: `Ambiguous modelId "${modelId}". Candidates: ${matches.map(m => `${m.provider}/${m.id}`).join(", ")}. Use provider/modelId or pass provider.` };
+		return { ok: false, error: `Ambiguous modelId "${modelId}". Candidates: ${matches.map(m => `${m.provider}/${m.id}`).join(", ")}. Use provider/modelId or pass provider.` };
 	}
-	return { model: null };
+	return { ok: false };
 }
 
 export function registerModelsRouter(pi: ExtensionAPI) {
@@ -93,15 +95,15 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 			"models(action='switch') takes effect after the current turn; finish your turn after calling it.",
 		],
 		parameters: Type.Object({
-			action: StringEnum(["list", "switch", "consult"] as const, {
+			action: stringEnum(["list", "switch", "consult"] as const, {
 				description: "Action to perform",
 			}),
 			modelId: Type.Optional(Type.String({ description: "Model ID or provider/modelId for switch or consult. Required for both." })),
 			provider: Type.Optional(Type.String({ description: "Model provider for switch or consult. Optional when modelId includes the provider or identifies a unique model." })),
-			thinkingLevel: Type.Optional(StringEnum(THINKING_LEVELS, { description: "Thinking level for switch or consult." })),
+			thinkingLevel: Type.Optional(stringEnum(THINKING_LEVELS, { description: "Thinking level for switch or consult." })),
 			message: Type.Optional(Type.String({ description: "User message to start the next turn after switch." })),
 			prompt: Type.Optional(Type.String({ description: "Prompt for consult. Required for consult." })),
-			scope: Type.Optional(StringEnum(["scoped", "all"] as const, { description: "Model scope for list (default: scoped). scoped uses configured models, or all available models if none are configured; all lists every available model." })),
+			scope: Type.Optional(stringEnum(["scoped", "all"] as const, { description: "Model scope for list (default: scoped). scoped uses configured models, or all available models if none are configured; all lists every available model." })),
 			filter: Type.Optional(Type.String({ description: "Case-insensitive substring filter on provider, model ID, or model name for list." })),
 			limit: Type.Optional(Type.Integer({ description: "Maximum results for list (default: 20, max: 200).", minimum: 1, maximum: 200, default: 20 })),
 			offset: Type.Optional(Type.Integer({ description: "Number of filtered results to skip for list (default: 0).", minimum: 0, default: 0 })),
@@ -215,7 +217,7 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 					}
 
 					const resolved = await resolveModel(ctx, params.provider, params.modelId);
-					if (!resolved.model) {
+					if (!resolved.ok) {
 						throw new Error(resolved.error ?? `Model not found: ${params.provider ?? "(auto)"}/${params.modelId}. Use models(action='list') to find valid models.`);
 					}
 					const model = resolved.model;
@@ -250,14 +252,14 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 					}
 
 					const resolved = await resolveModel(ctx, params.provider, params.modelId);
-					if (!resolved.model) {
+					if (!resolved.ok) {
 						throw new Error(resolved.error ?? `Model not found: ${params.provider ?? "(auto)"}/${params.modelId}`);
 					}
 					const model = resolved.model;
 
 					const thinkingLevel = params.thinkingLevel;
 					const useReasoning = !!(model.reasoning && thinkingLevel && thinkingLevel !== "off");
-					const completeOpts: any = { signal };
+					const completeOpts: SimpleStreamOptions = { signal };
 					if (useReasoning) completeOpts.reasoning = thinkingLevel;
 
 					onUpdate?.({ content: [{ type: "text", text: `Consulting ${model.provider}/${model.id}${useReasoning ? ` (thinking: ${thinkingLevel})` : ""}...` }], details: {} });

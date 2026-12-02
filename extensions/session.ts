@@ -1,9 +1,8 @@
 import * as fs from "node:fs";
-import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { clampLimit, scanSessions } from "./utils.js";
+import { clampLimit, scanSessions, stringEnum } from "./utils.js";
 import { scheduleAction, hasPending } from "./command-actions.js";
 import { formatExpandHint, renderCollapsed, renderToolCall } from "./render-call.js";
 import { isOutputTruncated, isTruncationNotice, styleToolOutput, withToolOutputContract } from "./tool-output.js";
@@ -24,16 +23,16 @@ export function registerSessionsRouter(pi: ExtensionAPI) {
 			"sessions with action='resume', 'new', or 'reload' takes effect after the current turn; finish your turn after calling it.",
 		],
 		parameters: Type.Object({
-			action: StringEnum(["info", "search", "resume", "new", "name", "queue_message", "reload"] as const, {
+			action: stringEnum(["info", "search", "resume", "new", "name", "queue_message", "reload"] as const, {
 				description: "Action to perform",
 			}),
 			sessionFile: Type.Optional(Type.String({ description: "Full path to a Session .jsonl file for resume. Required for resume." })),
 			linkParent: Type.Optional(Type.Boolean({ description: "Link the current Session as parent when creating a new Session (default: true)." })),
 			name: Type.Optional(Type.String({ description: "Non-empty Session display name. Required for name." })),
 			message: Type.Optional(Type.String({ description: "Non-empty user message. Required for queue_message; optional next-turn instruction for resume, new, or reload." })),
-			deliverAs: Type.Optional(StringEnum(["steer", "followUp"] as const, { description: "Delivery mode for queue_message (default: followUp). followUp waits until the agent finishes; steer delivers after current tool calls, before the next model call." })),
+			deliverAs: Type.Optional(stringEnum(["steer", "followUp"] as const, { description: "Delivery mode for queue_message (default: followUp). followUp waits until the agent finishes; steer delivers after current tool calls, before the next model call." })),
 			keyword: Type.Optional(Type.String({ description: "Case-insensitive keyword for search." })),
-			scope: Type.Optional(StringEnum(["cwd", "all"] as const, { description: "Search scope (default: cwd). cwd searches Sessions in the current working directory; all searches every Session." })),
+			scope: Type.Optional(stringEnum(["cwd", "all"] as const, { description: "Search scope (default: cwd). cwd searches Sessions in the current working directory; all searches every Session." })),
 			limit: Type.Optional(Type.Integer({ description: "Maximum search results (default: 10, max: 100).", minimum: 1, maximum: 100 })),
 			offset: Type.Optional(Type.Integer({ description: "Number of search results to skip (default: 0).", minimum: 0 })),
 		}),

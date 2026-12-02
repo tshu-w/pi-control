@@ -2,29 +2,39 @@
 	"name": "pi-control",
 	"version": "0.3.0",
 	"description": "Runtime control extension for pi sessions, tree navigation, models, and slash commands.",
-	"keywords": ["pi-package", "pi-extension", "runtime-control", "session", "tree"],
+	"keywords": [
+		"pi-package",
+		"pi-extension",
+		"runtime-control",
+		"session",
+		"tree"
+	],
 	"license": "AGPL-3.0-only",
 	"repository": "github:tshu-w/pi-control",
 	"type": "module",
 	"scripts": {
-		"test": "node --test tests/*.test.mjs"
+		"test": "tsc -p tsconfig.json && node --test tests/*.test.mjs"
 	},
 	"pi": {
-		"extensions": ["./extensions"]
+		"extensions": [
+			"./extensions"
+		]
 	},
 	"peerDependencies": {
-		"@earendil-works/pi-coding-agent": ">=0.86.0",
 		"@earendil-works/pi-agent-core": "*",
 		"@earendil-works/pi-ai": ">=0.86.0",
+		"@earendil-works/pi-coding-agent": ">=0.86.0",
 		"@earendil-works/pi-tui": "*",
 		"typebox": "*"
 	},
 	"devDependencies": {
-		"@earendil-works/pi-coding-agent": "^1.5.0",
 		"@earendil-works/pi-agent-core": "^1.5.0",
 		"@earendil-works/pi-ai": "^1.5.0",
+		"@earendil-works/pi-coding-agent": "^1.5.0",
 		"@earendil-works/pi-tui": "^1.5.0",
+		"@types/node": "^26.6.11",
 		"jiti": "^2.7.0",
-		"typebox": "1.3.27"
+		"typebox": "1.3.27",
+		"typescript": "^7.0.2"
 	}
 }
