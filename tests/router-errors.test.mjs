@@ -6,7 +6,7 @@ const jiti = createJiti(import.meta.url, { interopDefault: true });
 const { registerModelsRouter } = await jiti.import("../extensions/model.ts");
 const { registerSessionsRouter } = await jiti.import("../extensions/session.ts");
 const { registerTreeRouter } = await jiti.import("../extensions/tree.ts");
-const { hasPending, hasQueuedAction, clearPending } = await jiti.import("../extensions/command-actions.ts");
+const { hasPending } = await jiti.import("../extensions/command-actions.ts");
 
 function register(router, overrides = {}) {
 	let tool;
@@ -111,7 +111,5 @@ test("transition rejection preserves the previously scheduled operation", async 
 		getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "test" }),
 	};
 	await assert.rejects(models({ action: "switch", modelId: "one/model" }, ctx), /Cannot schedule the model switch: a reload is already scheduled/);
-	assert.equal(hasQueuedAction(ctx), true);
-	clearPending(ctx);
-	assert.equal(hasPending(ctx), false);
+	assert.equal(hasPending(ctx), true);
 });

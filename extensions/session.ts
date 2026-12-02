@@ -1,12 +1,12 @@
 import * as fs from "node:fs";
 import { StringEnum } from "@earendil-works/pi-ai";
-import { keyText, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { clampLimit, scanSessions } from "./utils.js";
 import { scheduleAction, hasPending } from "./command-actions.js";
-import { renderCollapsed, renderToolCall } from "./render-call.js";
-import { isOutputTruncated, styleToolOutput, withToolOutputContract } from "./tool-output.js";
+import { formatExpandHint, renderCollapsed, renderToolCall } from "./render-call.js";
+import { isOutputTruncated, isTruncationNotice, styleToolOutput, withToolOutputContract } from "./tool-output.js";
 
 export function registerSessionsRouter(pi: ExtensionAPI) {
 	pi.registerTool(withToolOutputContract({
@@ -55,9 +55,9 @@ export function registerSessionsRouter(pi: ExtensionAPI) {
 			return renderCollapsed(records.slice(5).join("\n\n"), (hidden) => {
 				const visible = [sections[0]!, ...records.slice(0, 5)]
 					.map((section) => theme.fg("toolOutput", section));
-				visible.push(theme.fg("muted", `... (${hidden} more lines, ${(context.keyText ?? keyText)("app.tools.expand")} to expand)`));
+				visible.push(formatExpandHint(hidden, theme, context));
 				const footerSections = sections.filter((section) =>
-					/^(?:\[Showing |\[Line )/.test(section) || /^\[\d+ more results\./.test(section),
+					isTruncationNotice(section) || /^\[\d+ more results\./.test(section),
 				);
 				visible.push(...footerSections.map((section) => styleToolOutput(section, truncated, theme)));
 				return new Text(visible.join("\n\n"), 0, 0);

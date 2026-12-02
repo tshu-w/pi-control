@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { interopDefault: true });
-const { patchBindCommandContext, scheduleRawOp, clearPending } = await jiti.import("../extensions/command-actions.ts");
+const { patchBindCommandContext, scheduleRawOp } = await jiti.import("../extensions/command-actions.ts");
 const { registerCommandsRouter } = await jiti.import("../extensions/commands.ts");
 const MAX_BYTES = 50 * 1024;
 
@@ -126,14 +126,10 @@ test("command failures reject while scheduled transitions remain successful", as
 
 	const { tool: busyTool, ctx: busyCtx } = setup(transition);
 	assert.equal(scheduleRawOp(busyCtx, "occupied", async () => {}).ok, true);
-	try {
-		await assert.rejects(
-			busyTool.execute("busy", { action: "run", name: "reload-now" }, undefined, undefined, busyCtx),
-			/\/reload-now requested a reload, but a occupied is already scheduled\. Try again after it takes effect\.$/,
-		);
-	} finally {
-		clearPending(busyCtx);
-	}
+	await assert.rejects(
+		busyTool.execute("busy", { action: "run", name: "reload-now" }, undefined, undefined, busyCtx),
+		/\/reload-now requested a reload, but a occupied is already scheduled\. Try again after it takes effect\.$/,
+	);
 
 	const swallowedBusy = {
 		...transition,
@@ -144,14 +140,10 @@ test("command failures reject while scheduled transitions remain successful", as
 	};
 	const { tool: swallowedBusyTool, ctx: swallowedBusyCtx } = setup(swallowedBusy);
 	assert.equal(scheduleRawOp(swallowedBusyCtx, "occupied", async () => {}).ok, true);
-	try {
-		await assert.rejects(
-			swallowedBusyTool.execute("swallow-busy", { action: "run", name: "swallow-busy" }, undefined, undefined, swallowedBusyCtx),
-			/\/swallow-busy requested a reload, but a occupied is already scheduled\./,
-		);
-	} finally {
-		clearPending(swallowedBusyCtx);
-	}
+	await assert.rejects(
+		swallowedBusyTool.execute("swallow-busy", { action: "run", name: "swallow-busy" }, undefined, undefined, swallowedBusyCtx),
+		/\/swallow-busy requested a reload, but a occupied is already scheduled\./,
+	);
 });
 
 test("commands reject unavailable, missing, and unknown command requests", async () => {

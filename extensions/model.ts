@@ -1,11 +1,11 @@
 import { StringEnum, type Usage } from "@earendil-works/pi-ai";
-import { keyText, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { renderCollapsed, renderToolCall } from "./render-call.js";
+import { formatExpandHint, renderCollapsed, renderToolCall } from "./render-call.js";
 import { clampLimit } from "./utils.js";
 import { scheduleDeferred } from "./command-actions.js";
-import { isOutputTruncated, styleToolOutput, withToolOutputContract } from "./tool-output.js";
+import { isOutputTruncated, splitTruncationFooter, styleToolOutput, withToolOutputContract } from "./tool-output.js";
 
 const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
@@ -126,7 +126,7 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 						theme.fg("toolOutput", lines[0]!),
 						...modelLines.slice(0, 20).map((line) => theme.fg("toolOutput", line)),
 						"",
-						theme.fg("muted", `... (${hidden} more lines, ${(context.keyText ?? keyText)("app.tools.expand")} to expand)`),
+						formatExpandHint(hidden, theme, context),
 					];
 					if (footerLines.length > 0) visible.push("", ...footerLines.map((line) => styleToolOutput(line, truncated, theme)));
 					return new Text(visible.join("\n"), 0, 0);
@@ -136,9 +136,8 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 			if (context.args.action === "consult") {
 				const separator = text.indexOf("\n\n");
 				if (separator < 0) return new Text(theme.fg("toolOutput", text), 0, 0);
-				const footerStart = truncated ? Math.max(text.lastIndexOf("\n\n[Showing "), text.lastIndexOf("\n\n[Line ")) : -1;
-				const bodyEnd = footerStart >= 0 ? footerStart : text.length;
-				const responseLines = text.slice(separator + 2, bodyEnd).split("\n");
+				const { body, footer } = splitTruncationFooter(text.slice(separator + 2), truncated);
+				const responseLines = body.split("\n");
 				while (responseLines.at(-1) === "") responseLines.pop();
 				if (responseLines.length <= 15) return new Text(styleToolOutput(text, truncated, theme), 0, 0);
 
@@ -148,9 +147,9 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 						"",
 						...responseLines.slice(0, 15).map((line) => theme.fg("toolOutput", line)),
 						"",
-						theme.fg("muted", `... (${hidden} more lines, ${(context.keyText ?? keyText)("app.tools.expand")} to expand)`),
+						formatExpandHint(hidden, theme, context),
 					];
-					if (footerStart >= 0) visible.push("", styleToolOutput(text.slice(footerStart + 2), true, theme));
+					if (footer !== null) visible.push("", styleToolOutput(footer, true, theme));
 					return new Text(visible.join("\n"), 0, 0);
 				});
 			}

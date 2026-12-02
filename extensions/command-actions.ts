@@ -68,7 +68,6 @@ export function hasPending(owner: CommandOwner): boolean {
 	const state = stateFor(owner);
 	return state?.pending != null || state?.inFlight != null;
 }
-export function hasQueuedAction(owner: CommandOwner): boolean { return stateFor(owner)?.pending != null; }
 const KIND_LABELS: Record<string, string> = {
 	resume: "session switch",
 	new: "new session",
@@ -86,9 +85,12 @@ function busyReason(state: CommandState): string | undefined {
 }
 export function getRunner(owner: CommandOwner): any { return stateFor(owner)?.runner ?? null; }
 
-export function clearPending(owner: CommandOwner): void {
-	const state = stateFor(owner);
-	if (state) state.pending = null;
+function enqueue(owner: CommandOwner, action: PendingAction): { ok: true } | { ok: false; reason: string } {
+	const state = stateFor(owner, true)!;
+	const busy = busyReason(state);
+	if (busy) return { ok: false, reason: busy };
+	state.pending = action;
+	return { ok: true };
 }
 
 export interface ScheduleParams {
@@ -98,12 +100,10 @@ export interface ScheduleParams {
 }
 
 export function scheduleAction(owner: CommandOwner, params: ScheduleParams): { content: Array<{ type: "text"; text: string }>; details: Record<string, any>; terminate: true } {
-	const state = stateFor(owner, true)!;
-	const busy = busyReason(state);
-	if (busy) {
-		throw new Error(`Cannot schedule this change: ${busy}. Try again after it takes effect.`);
+	const queued = enqueue(owner, params.action);
+	if (!queued.ok) {
+		throw new Error(`Cannot schedule this change: ${queued.reason}. Try again after it takes effect.`);
 	}
-	state.pending = params.action;
 	return {
 		content: [{ type: "text", text: params.successText }],
 		details: params.details ?? {},
@@ -112,30 +112,19 @@ export function scheduleAction(owner: CommandOwner, params: ScheduleParams): { c
 }
 
 export function scheduleDeferred(owner: CommandOwner, label: string, exec: () => Promise<void>): { ok: true } | { ok: false; reason: string } {
-	const state = stateFor(owner, true)!;
-	const busy = busyReason(state);
-	if (busy) return { ok: false, reason: busy };
-	state.pending = { kind: "deferred", label, exec };
-	return { ok: true };
+	return enqueue(owner, { kind: "deferred", label, exec });
 }
 
 export function scheduleRawOp(owner: CommandOwner, label: string, exec: (ctx: ExtensionCommandContext) => Promise<{ cancelled?: boolean } | void>): { ok: true; token: symbol } | { ok: false; reason: string } {
-	const state = stateFor(owner, true)!;
-	const busy = busyReason(state);
-	if (busy) return { ok: false, reason: busy };
 	const token = Symbol(label);
-	state.pending = { kind: "rawOp", token, label, exec };
-	return { ok: true, token };
-}
-
-export function isPendingRawOp(owner: CommandOwner, token: symbol): boolean {
-	const pending = stateFor(owner)?.pending;
-	return pending?.kind === "rawOp" && pending.token === token;
+	const queued = enqueue(owner, { kind: "rawOp", token, label, exec });
+	return queued.ok ? { ok: true, token } : queued;
 }
 
 export function clearPendingRawOp(owner: CommandOwner, token: symbol): boolean {
-	if (!isPendingRawOp(owner, token)) return false;
-	clearPending(owner);
+	const state = stateFor(owner);
+	if (state?.pending?.kind !== "rawOp" || state.pending.token !== token) return false;
+	state.pending = null;
 	return true;
 }
 
@@ -163,7 +152,7 @@ type Notify = (msg: string, level: "info" | "warning" | "error") => void;
  *  after extension handlers return, so awaiting the model switch here closes
  *  the race where an external prompt starts the next turn on the old model.
  *  Returns true when a deferred action was consumed. */
-export async function runPendingDeferredInline(owner: CommandOwner, notify?: Notify): Promise<boolean> {
+async function runPendingDeferredInline(owner: CommandOwner, notify?: Notify): Promise<boolean> {
 	const state = stateFor(owner);
 	if (state?.pending?.kind !== "deferred") return false;
 	const action = state.pending;
@@ -185,7 +174,7 @@ export async function runPendingDeferredInline(owner: CommandOwner, notify?: Not
  *  session action. Messages sent during agent_settled run in order after all
  *  settled handlers finish, and single-shot modes wait for them, so a
  *  navigate or reload follow-up is queued right behind the command. */
-export function dispatchPending(pi: ExtensionAPI, owner: CommandOwner): void {
+function dispatchPending(pi: ExtensionAPI, owner: CommandOwner): void {
 	const state = stateFor(owner);
 	const action = state?.pending;
 	if (!state || !action || action.kind === "deferred") return;
@@ -198,6 +187,32 @@ export function dispatchPending(pi: ExtensionAPI, owner: CommandOwner): void {
 }
 
 export function registerBridge(pi: ExtensionAPI): void {
+	pi.on("agent_settled", async (event, ctx) => {
+		const state = stateFor(ctx);
+		if (!state?.pending) return;
+		if (event.aborted) {
+			state.pending = null;
+			return;
+		}
+		const notify: Notify | undefined = ctx.hasUI
+			? (msg, level) => ctx.ui.notify(msg, level)
+			: undefined;
+		if (await runPendingDeferredInline(ctx, notify)) return;
+		dispatchPending(pi, ctx);
+	});
+
+	// Clear stale pending state on session shutdown. Only unclaimed queued
+	// actions are stale: a transition in flight fires session_shutdown itself
+	// (core emits it before switchSession/reload resolve) and is released by
+	// the bridge command's finally, not here.
+	pi.on("session_shutdown", async (_event, ctx) => {
+		const state = stateFor(ctx);
+		if (state?.pending) {
+			console.warn("[pi-control] session_shutdown fired while a transition was pending; dropping it.");
+			state.pending = null;
+		}
+	});
+
 	pi.registerCommand(BRIDGE_COMMAND, {
 		description: "Internal step of pi-control tools; does nothing when run by hand",
 		handler: async (args, ctx) => {

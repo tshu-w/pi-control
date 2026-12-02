@@ -5,13 +5,13 @@
  */
 
 import { StringEnum } from "@earendil-works/pi-ai";
-import { keyText, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { getRunner, scheduleRawOp, clearPendingRawOp } from "./command-actions.js";
-import { renderCollapsed, renderToolCall } from "./render-call.js";
+import { formatExpandHint, renderCollapsed, renderToolCall } from "./render-call.js";
 import { clampLimit } from "./utils.js";
-import { isOutputTruncated, styleToolOutput, withToolOutputContract } from "./tool-output.js";
+import { isOutputTruncated, splitTruncationFooter, styleToolOutput, withToolOutputContract } from "./tool-output.js";
 
 const OP_LABELS: Record<string, string> = {
 	newSession: "new session",
@@ -155,7 +155,7 @@ export function registerCommandsRouter(pi: ExtensionAPI) {
 					const visible = [
 						...commandLines.slice(0, 20).map((line) => theme.fg("toolOutput", line)),
 						"",
-						theme.fg("muted", `... (${hidden} more lines, ${(context.keyText ?? keyText)("app.tools.expand")} to expand)`),
+						formatExpandHint(hidden, theme, context),
 					];
 					if (footerLines.length > 0) visible.push("", ...footerLines.map((line) => styleToolOutput(line, truncated, theme)));
 					return new Text(visible.join("\n"), 0, 0);
@@ -163,9 +163,8 @@ export function registerCommandsRouter(pi: ExtensionAPI) {
 			}
 
 			if (context.args.action === "run") {
-				const footerStart = truncated ? Math.max(text.lastIndexOf("\n\n[Showing "), text.lastIndexOf("\n\n[Line ")) : -1;
-				const bodyEnd = footerStart >= 0 ? footerStart : text.length;
-				const lines = text.slice(0, bodyEnd).split("\n");
+				const { body, footer } = splitTruncationFooter(text, truncated);
+				const lines = body.split("\n");
 				while (lines.at(-1) === "") lines.pop();
 				if (lines.length <= 15) return new Text(styleToolOutput(text, truncated, theme), 0, 0);
 
@@ -173,9 +172,9 @@ export function registerCommandsRouter(pi: ExtensionAPI) {
 					const visible = [
 						...lines.slice(0, 15).map((line) => theme.fg("toolOutput", line)),
 						"",
-						theme.fg("muted", `... (${hidden} more lines, ${(context.keyText ?? keyText)("app.tools.expand")} to expand)`),
+						formatExpandHint(hidden, theme, context),
 					];
-					if (footerStart >= 0) visible.push("", styleToolOutput(text.slice(footerStart + 2), true, theme));
+					if (footer !== null) visible.push("", styleToolOutput(footer, true, theme));
 					return new Text(visible.join("\n"), 0, 0);
 				});
 			}

@@ -11,12 +11,24 @@ export function isOutputTruncated(details: unknown): boolean {
 	return value.truncation?.truncated === true;
 }
 
+const TRUNCATION_NOTICE_RE = /^\[(?:Showing |Line )/;
+
+export function isTruncationNotice(text: string): boolean {
+	return TRUNCATION_NOTICE_RE.test(text);
+}
+
+export function splitTruncationFooter(text: string, truncated: boolean): { body: string; footer: string | null } {
+	if (!truncated) return { body: text, footer: null };
+	const separated = Math.max(text.lastIndexOf("\n\n[Showing "), text.lastIndexOf("\n\n[Line "));
+	if (separated >= 0) return { body: text.slice(0, separated), footer: text.slice(separated + 2) };
+	if (TRUNCATION_NOTICE_RE.test(text)) return { body: "", footer: text };
+	return { body: text, footer: null };
+}
+
 export function styleToolOutput(text: string, truncated: boolean, theme: Theme): string {
-	if (!truncated) return theme.fg("toolOutput", text);
-	const separatedFooterStart = Math.max(text.lastIndexOf("\n\n[Showing "), text.lastIndexOf("\n\n[Line "));
-	const footerStart = separatedFooterStart >= 0 ? separatedFooterStart : /^(?:\[Showing |\[Line )/.test(text) ? 0 : -1;
-	if (footerStart < 0) return theme.fg("toolOutput", text);
-	const noticeStart = separatedFooterStart >= 0 ? separatedFooterStart + 2 : footerStart;
+	const { footer } = splitTruncationFooter(text, truncated);
+	if (footer === null) return theme.fg("toolOutput", text);
+	const noticeStart = text.length - footer.length;
 	const nextLine = text.indexOf("\n", noticeStart);
 	const noticeEnd = nextLine >= 0 ? nextLine : text.length;
 	return theme.fg("toolOutput", text.slice(0, noticeStart))

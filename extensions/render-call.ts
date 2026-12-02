@@ -1,3 +1,4 @@
+import { keyText } from "@earendil-works/pi-coding-agent";
 import { Text, type Component } from "@earendil-works/pi-tui";
 
 type ToolCallTheme = {
@@ -19,6 +20,14 @@ export function renderToolCall(name: string, args: unknown, theme: ToolCallTheme
 		text += theme.fg("text", `${key}=${renderValue(value)}`);
 	}
 	return new Text(text + theme.fg("text", ")") + (resultReady ? "\n" : ""), 0, 0);
+}
+
+export function formatExpandHint(
+	hiddenLines: number,
+	theme: { fg(color: "muted", text: string): string },
+	context: { keyText?: typeof keyText },
+): string {
+	return theme.fg("muted", `... (${hiddenLines} more lines, ${(context.keyText ?? keyText)("app.tools.expand")} to expand)`);
 }
 
 export function renderCollapsed(hiddenText: string, render: (hiddenLines: number) => Text): Component {

@@ -8,17 +8,21 @@ import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { interopDefault: true });
 const { registerModelsRouter } = await jiti.import("../extensions/model.ts");
-const { hasPending, runPendingDeferredInline } = await jiti.import("../extensions/command-actions.ts");
+const { hasPending, registerBridge } = await jiti.import("../extensions/command-actions.ts");
 
 function register(overrides = {}) {
 	let tool;
 	const handlers = new Map();
-	registerModelsRouter({
+	const pi = {
 		registerTool(value) { tool = value; },
+		registerCommand() {},
 		on(event, handler) { handlers.set(event, handler); },
 		...overrides,
-	});
-	return { tool, handlers };
+	};
+	registerBridge(pi);
+	registerModelsRouter(pi);
+	const settle = (ctx) => handlers.get("agent_settled")({ type: "agent_settled", aborted: false }, ctx);
+	return { tool, handlers, settle };
 }
 
 async function modelContext(faux) {
@@ -169,12 +173,12 @@ test("switch accepts valid authentication without an API key and remains deferre
 	assert.equal(auth.ok, true);
 	assert.equal(auth.apiKey, undefined);
 	const switched = [];
-	const { tool } = register({ setModel: async (value) => { switched.push(value); return true; } });
+	const { tool, settle } = register({ setModel: async (value) => { switched.push(value); return true; } });
 	const result = await tool.execute("switch", { action: "switch", provider: model.provider, modelId: model.id }, undefined, undefined, ctx);
 	assert.equal(result.details.scheduled, true);
 	assert.deepEqual(switched, []);
 	assert.equal(hasPending(ctx), true);
-	await runPendingDeferredInline(ctx);
+	await settle(ctx);
 	assert.deepEqual(switched.map(value => [value.provider, value.id]), [[model.provider, model.id]]);
 	assert.equal(hasPending(ctx), false);
 });
@@ -186,7 +190,7 @@ test("explicit provider resolves slash-containing IDs before prefixes without hi
 	ctx.modelRegistry.registerProvider(openrouter.provider);
 	ctx.modelRegistry.getAvailable = () => [...anthropic.models, ...openrouter.models];
 	const switched = [];
-	const { tool } = register({ setModel: async (model) => { switched.push(model); return true; } });
+	const { tool, settle } = register({ setModel: async (model) => { switched.push(model); return true; } });
 	for (const modelId of ["anthropic/claude", "openrouter/anthropic/claude"]) {
 		openrouter.setResponses([fauxAssistantMessage("OpenRouter review.")]);
 		const consult = await tool.execute(`consult-${modelId}`, {
@@ -199,7 +203,7 @@ test("explicit provider resolves slash-containing IDs before prefixes without hi
 			action: "switch", provider: "OpenRouter", modelId,
 		}, undefined, undefined, ctx);
 		assert.equal(scheduled.details.modelId, "anthropic/claude");
-		await runPendingDeferredInline(ctx);
+		await settle(ctx);
 	}
 	assert.equal(anthropic.state.callCount, 0);
 	assert.equal(openrouter.state.callCount, 2);

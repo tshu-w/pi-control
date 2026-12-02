@@ -59,10 +59,10 @@ test("collapsed results hide the tail and keep footers; expanded results stay co
 		const tool = tools.get(name);
 		const truncated = content.includes(notice);
 		const result = { content: [{ type: "text", text: content }], details: { ...details, ...(truncated ? { truncation: { truncated: true } } : {}) } };
-		const context = { args, isError: false };
+		const context = { args, isError: false, keyText: (id) => `<${id}>` };
 		const collapsed = tool.renderResult(result, { expanded: false, isPartial: false }, theme, context)
 			.render(1000).map((line) => line.trimEnd()).join("\n");
-		assert.match(collapsed, /\.\.\. \(\d+ more lines, .*to expand\)/, `${name} ${args.action} collapses`);
+		assert.match(collapsed, /\.\.\. \(\d+ more lines, <app\.tools\.expand> to expand\)/, `${name} ${args.action} collapses with injected keybinding`);
 		assert.equal(collapsed.includes(lastItem), false, `${name} ${args.action} hides the tail`);
 		assert.ok(collapsed.includes(footer), `${name} ${args.action} keeps its footer`);
 		const expanded = tool.renderResult(result, { expanded: true, isPartial: false }, theme, context)

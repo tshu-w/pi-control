@@ -1,14 +1,14 @@
 import { setImmediate } from "node:timers/promises";
 import { StringEnum } from "@earendil-works/pi-ai";
-import { keyText, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { clampLimit, formatEntryPreview, getEntryText } from "./utils.js";
 import { scheduleAction } from "./command-actions.js";
 import { registerCompaction, scheduleCompaction } from "./compaction.js";
 import { buildGroupedOverview, renderGroupedOverview } from "./grouped.js";
-import { renderCollapsed, renderToolCall } from "./render-call.js";
-import { isOutputTruncated, styleToolOutput, withToolOutputContract } from "./tool-output.js";
+import { formatExpandHint, renderCollapsed, renderToolCall } from "./render-call.js";
+import { isOutputTruncated, splitTruncationFooter, styleToolOutput, withToolOutputContract } from "./tool-output.js";
 
 const SETTINGS_TYPES = new Set(["label", "custom", "custom_message", "model_change", "thinking_level_change", "session_info"]);
 
@@ -82,7 +82,7 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 						"",
 						...groups.slice(0, 5).flat().map((line) => theme.fg("toolOutput", line)),
 						"",
-						theme.fg("muted", `... (${hidden} more lines, ${(context.keyText ?? keyText)("app.tools.expand")} to expand)`),
+						formatExpandHint(hidden, theme, context),
 					];
 					if (footerLines.length > 0) visible.push("", ...footerLines.map((line) => styleToolOutput(line, truncated, theme)));
 					return new Text(visible.join("\n"), 0, 0);
@@ -101,19 +101,19 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 			}
 			if (shown === undefined) return new Text(styleToolOutput(text, truncated, theme), 0, 0);
 
-			const lines = text.split("\n");
-			const hardFooterIndex = truncated ? lines.findIndex((line) => /^(?:\[Showing |\[Line )/.test(line)) : -1;
-			const retainedLines = lines.slice(1, hardFooterIndex >= 0 ? hardFooterIndex : undefined).filter(Boolean);
-			const actualShown = hardFooterIndex >= 0 ? retainedLines.length : shown;
+			const { body, footer } = splitTruncationFooter(text, truncated);
+			const bodyLines = body.split("\n");
+			const retainedLines = bodyLines.slice(1).filter(Boolean);
+			const actualShown = footer !== null ? retainedLines.length : shown;
 			if (actualShown <= 15) return new Text(styleToolOutput(text, truncated, theme), 0, 0);
-			const itemLines = hardFooterIndex >= 0 ? retainedLines : lines.slice(1, shown + 1);
-			const footerLines = hardFooterIndex >= 0 ? lines.slice(hardFooterIndex) : lines.slice(shown + 1).filter(Boolean);
+			const itemLines = footer !== null ? retainedLines : bodyLines.slice(1, shown + 1);
+			const footerLines = footer !== null ? footer.split("\n") : bodyLines.slice(shown + 1).filter(Boolean);
 			return renderCollapsed(itemLines.slice(15).join("\n"), (hidden) => {
 				const visible = [
-					theme.fg("toolOutput", lines[0]!),
+					theme.fg("toolOutput", bodyLines[0]!),
 					...itemLines.slice(0, 15).map((line) => theme.fg("toolOutput", line)),
 					"",
-					theme.fg("muted", `... (${hidden} more lines, ${(context.keyText ?? keyText)("app.tools.expand")} to expand)`),
+					formatExpandHint(hidden, theme, context),
 				];
 				if (footerLines.length > 0) visible.push("", ...footerLines.map((line) => styleToolOutput(line, truncated, theme)));
 				return new Text(visible.join("\n"), 0, 0);
