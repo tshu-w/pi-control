@@ -1,12 +1,10 @@
 # pi-control
 
-A [Pi](https://pi.dev) package that lets the agent drive Pi's runtime itself — resume sessions, switch models, navigate history — through tool calls.
+pi-control is a [Pi](https://pi.dev) package that lets the agent control Pi through tool calls. It can resume sessions, navigate history, switch models, and run slash commands.
 
 Ask for "my previous dev session" or "try another model from here", and the agent does it instead of asking you to type the slash command.
 
-## What's in the box
-
-**Tools** (extension)
+## Tools
 
 | Tool | Actions |
 |---|---|
@@ -15,11 +13,11 @@ Ask for "my previous dev session" or "try another model from here", and the agen
 | `models` | `list`, `switch`, `consult` |
 | `commands` | `list`, `run` |
 
-**Runtime status**
+## Runtime status
 
-When the model changes, the agent is told on its next request: `[pi-control] Switched from model <previous> to model <current>.`
+When the model changes, pi-control notifies the agent on its next request: `[pi-control] Switched from model <previous> to model <current>.`
 
-Full runtime details, including context usage, are available via `sessions(action='info')`.
+`sessions(action='info')` returns full runtime details, including context usage.
 
 ## Install
 
@@ -29,9 +27,9 @@ pi install git:github.com/tshu-w/pi-control
 
 ## Heads-up
 
-`/pi-control-internal` appears in the command list; it is used by pi-control's tools and does nothing when typed.
+pi-control's tools use `/pi-control-internal`, so it appears in the command list. Typing it does nothing.
 
-`commands(action='run')` relies on a private Pi API; if Pi changes it, run the slash command yourself.
+`commands(action='run')` relies on a private Pi API. If Pi changes it, run the slash command yourself.
 
 ## Testing
 
