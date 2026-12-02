@@ -15,8 +15,6 @@ Ask for "my previous dev session" or "try another model from here", and the agen
 
 ## Runtime status
 
-When the model changes, pi-control notifies the agent on its next request: `[pi-control] Switched from model <previous> to model <current>.`
-
 `sessions(action='info')` returns full runtime details, including context usage.
 
 ## Install

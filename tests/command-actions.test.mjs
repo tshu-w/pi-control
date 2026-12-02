@@ -1,7 +1,6 @@
-// Deferred-action layer: scheduling, the agent_settled bridge command, and
-// the queued navigate/reload follow-up, driven with recording fakes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createJiti } from "jiti";
 import { ExtensionRunner } from "@earendil-works/pi-coding-agent";
 import {
 	BRIDGE_COMMAND, patchBindCommandContext, registerBridge, dispatchPending, scheduleAction, scheduleRawOp, scheduleDeferred,
@@ -223,4 +222,34 @@ test("reload-refreshed module instances share one patch and one state", async ()
 	ExtensionRunner.prototype.bindCommandContext.call(runner, {});
 	assert.equal(mod2.getRunner(owner), runner, "runner capture must be shared");
 	assert.equal(getRunner(owner), runner);
+});
+
+test("aborted agent_settled drops queued transitions without running them", async () => {
+	const { default: register } = await createJiti(import.meta.url, { interopDefault: true }).import("../extensions/index.ts");
+	const handlers = {};
+	const sent = [];
+	register({
+		registerTool() {},
+		registerCommand() {},
+		on(event, handler) { (handlers[event] ??= []).push(handler); },
+		sendUserMessage(text, options) { sent.push([text, options]); },
+	});
+	const ctx = { sessionManager: owner, hasUI: false };
+	const settled = (aborted) => Promise.all((handlers.agent_settled ?? []).map((h) => h({ type: "agent_settled", aborted }, ctx)));
+
+	let deferredRan = false;
+	scheduleDeferred(owner, "model switch", async () => { deferredRan = true; });
+	await settled(true);
+	assert.equal(deferredRan, false);
+	assert.equal(hasPending(owner), false);
+
+	schedule({ kind: "reload" });
+	await settled(true);
+	assert.deepEqual(sent, []);
+	assert.equal(hasPending(owner), false);
+
+	schedule({ kind: "reload" });
+	await settled(false);
+	assert.equal(sent.length, 1);
+	clearPending(owner);
 });
