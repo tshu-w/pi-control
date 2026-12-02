@@ -27,16 +27,11 @@ export function registerSessionsRouter(pi: ExtensionAPI) {
 			action: StringEnum(["info", "search", "resume", "new", "name", "queue_message", "reload"] as const, {
 				description: "Action to perform",
 			}),
-			// resume params
 			sessionFile: Type.Optional(Type.String({ description: "Full path to a Session .jsonl file for resume. Required for resume." })),
-			// new params
 			linkParent: Type.Optional(Type.Boolean({ description: "Link the current Session as parent when creating a new Session (default: true)." })),
-			// name params
 			name: Type.Optional(Type.String({ description: "Non-empty Session display name. Required for name." })),
-			// queue_message params (also used as followUp for resume/new/reload)
 			message: Type.Optional(Type.String({ description: "Non-empty user message. Required for queue_message; optional next-turn instruction for resume, new, or reload." })),
 			deliverAs: Type.Optional(StringEnum(["steer", "followUp"] as const, { description: "Delivery mode for queue_message (default: followUp). followUp waits until the agent finishes; steer delivers after current tool calls, before the next model call." })),
-			// search params
 			keyword: Type.Optional(Type.String({ description: "Case-insensitive keyword for search." })),
 			scope: Type.Optional(StringEnum(["cwd", "all"] as const, { description: "Search scope (default: cwd). cwd searches Sessions in the current working directory; all searches every Session." })),
 			limit: Type.Optional(Type.Integer({ description: "Maximum search results (default: 10, max: 100).", minimum: 1, maximum: 100 })),
@@ -70,7 +65,6 @@ export function registerSessionsRouter(pi: ExtensionAPI) {
 		},
 		async execute(_id, params, signal, _onUpdate, ctx) {
 			switch (params.action) {
-				// ── info ─────────────────────────────────────────────
 				case "info": {
 					const model = ctx.model;
 					const thinkingLevel = pi.getThinkingLevel();
@@ -104,7 +98,6 @@ export function registerSessionsRouter(pi: ExtensionAPI) {
 					};
 				}
 
-				// ── search ──────────────────────────────────────────
 				case "search": {
 					const limit = Math.max(1, clampLimit(params.limit, 10, 100));
 					const scope = (params.scope ?? "cwd") as "cwd" | "all";
@@ -149,7 +142,6 @@ export function registerSessionsRouter(pi: ExtensionAPI) {
 					};
 				}
 
-				// ── resume ──────────────────────────────────────────
 				case "resume": {
 					if (params.message !== undefined && !params.message.trim()) {
 						throw new Error("`message` must contain at least one non-whitespace character when provided.");
@@ -173,7 +165,6 @@ export function registerSessionsRouter(pi: ExtensionAPI) {
 					});
 				}
 
-				// ── new ─────────────────────────────────────────────
 				case "new": {
 					if (params.message !== undefined && !params.message.trim()) {
 						throw new Error("`message` must contain at least one non-whitespace character when provided.");
@@ -193,7 +184,6 @@ export function registerSessionsRouter(pi: ExtensionAPI) {
 					});
 				}
 
-				// ── name ────────────────────────────────────────────
 				case "name": {
 					if (!params.name || !params.name.trim()) {
 						throw new Error("`name` must contain at least one non-whitespace character.");
@@ -205,7 +195,6 @@ export function registerSessionsRouter(pi: ExtensionAPI) {
 					};
 				}
 
-				// ── queue_message ────────────────────────────────────
 				case "queue_message": {
 					if (!params.message || !params.message.trim()) {
 						throw new Error("`message` must contain at least one non-whitespace character.");
@@ -224,7 +213,6 @@ export function registerSessionsRouter(pi: ExtensionAPI) {
 					};
 				}
 
-				// ── reload ───────────────────────────────────────────
 				case "reload": {
 					if (params.message !== undefined && !params.message.trim()) {
 						throw new Error("`message` must contain at least one non-whitespace character when provided.");

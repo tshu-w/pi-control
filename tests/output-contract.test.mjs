@@ -20,7 +20,6 @@ const { registerSessionsRouter } = await jiti.import("../extensions/session.ts")
 const { registerTreeRouter } = await jiti.import("../extensions/tree.ts");
 const { withToolOutputContract } = await jiti.import("../extensions/tool-output.ts");
 
-// The limits bound the content; the truncation notice sits on top of it.
 function assertContentBounded(text) {
 	const content = text.split(/\n\n\[(?:Showing |Line )/)[0];
 	assert.ok(Buffer.byteLength(content) <= MAX_BYTES, `expected <= ${MAX_BYTES} bytes`);
@@ -200,7 +199,6 @@ test("hard truncation preserves the complete page and restores only omitted cont
 	const pages = [
 		"header\n" + "x".repeat(MAX_BYTES) + "\n\n" + continuation,
 		"x".repeat(MAX_BYTES + 1) + "\n\n" + continuation,
-		// A trailing newline crosses the byte limit after the continuation already fits.
 		"x".repeat(MAX_BYTES - continuation.length - 2) + "\n\n" + continuation + "\n",
 		Array.from({ length: MAX_LINES + 1 }, () => "row").join("\n") + "\n\n[3 older entries. Use offset=2 to continue.]",
 		"x".repeat(MAX_BYTES + 1) + "\n\n[1 older entry. Use offset=2 to continue.]",

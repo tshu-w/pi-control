@@ -12,13 +12,8 @@ export function clampLimit(value: unknown, fallback: number, maximum: number): n
 	return Math.max(0, Math.min(Math.trunc(value), maximum));
 }
 
-// Exclude pi-control's own tool results from searchable text, so searching
-// for a keyword does not echo previous sessions/tree/models/commands outputs.
 const PI_CONTROL_TOOL_NAMES = new Set(["sessions", "tree", "models", "commands"]);
 
-/**
- * Walk the sessions directory and return all .jsonl files sorted newest-first by mtime.
- */
 function listSessionFiles(): Array<{ file: string; mtime: number }> {
 	const sessionsDir = getSessionsDir();
 	if (!fs.existsSync(sessionsDir)) return [];
@@ -35,7 +30,7 @@ function listSessionFiles(): Array<{ file: string; mtime: number }> {
 			try {
 				const fstat = fs.statSync(fullPath);
 				all.push({ file: fullPath, mtime: fstat.mtimeMs });
-			} catch { /* skip */ }
+			} catch {}
 		}
 	}
 	all.sort((a, b) => b.mtime - a.mtime);
@@ -138,8 +133,6 @@ export async function scanSessions(
 				snippets.push(`[${role}] ${snippet}`);
 			}
 			if (snippets.length === 0) {
-				// Keyword matched in raw file but not in any extractable text.
-				// Check if it matches session metadata before including.
 				const metaHit =
 					(sessionName && sessionName.toLowerCase().includes(lowerKw)) ||
 					(header?.cwd && String(header.cwd).toLowerCase().includes(lowerKw)) ||
@@ -163,9 +156,6 @@ export async function scanSessions(
 	return results;
 }
 
-/**
- * Extract searchable text from any entry type.
- */
 export function getEntryText(entry: any): string {
 	switch (entry.type) {
 		case "message": {

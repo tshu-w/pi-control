@@ -40,7 +40,6 @@ async function boundText(value: string, tempPrefix: string): Promise<{
 	const fullOutputPath = join(directory, "output.txt");
 	await writeFile(fullOutputPath, value, "utf8");
 
-	// The limits bound the content; the notice sits on top of it.
 	const summary = full.firstLineExceedsLimit
 		? `Line 1 is ${formatSize(Buffer.byteLength(value.split("\n")[0]!, "utf8"))}, exceeds ${formatSize(full.maxBytes)} limit.`
 		: `Showing lines 1-${full.outputLines} of ${full.totalLines}${full.truncatedBy === "bytes" ? ` (${formatSize(full.maxBytes)} limit)` : ""}.`;

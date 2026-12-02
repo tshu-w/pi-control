@@ -1,5 +1,3 @@
-// Contract test for the private-API surface pi-control depends on: the
-// commands router calls third-party handlers through the ExtensionRunner.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ExtensionRunner } from "@earendil-works/pi-coding-agent";

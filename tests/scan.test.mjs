@@ -1,5 +1,3 @@
-// Session scanning: keyword matching, scope filtering, and exclusion of
-// pi-control's own tool results from searchable text.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -20,7 +18,6 @@ function writeSession({ cwd, name, entries }) {
 	if (name) lines.push({ type: "session_info", name });
 	lines.push(...entries);
 	fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n"));
-	// Keep mtime ordering deterministic (newest = last written).
 	fs.utimesSync(file, new Date(), new Date(Date.now() + fileSeq * 1000));
 	return file;
 }
@@ -40,8 +37,6 @@ test("keyword match returns snippets from real content", async () => {
 });
 
 test("own tool results are not searchable", async () => {
-	// Session B contains the keyword only inside a pi-control toolResult; it
-	// must not surface (fix 5bb84eb).
 	const results = await scanSessions("zeppelin", 10, undefined, { scope: "all" });
 	assert.ok(results.every((r) => !r.name || r.name !== "beta"));
 });

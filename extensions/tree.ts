@@ -32,15 +32,12 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 			action: StringEnum(["list", "search", "labels", "set_label", "navigate", "fork", "compact"] as const, {
 				description: "Action to perform",
 			}),
-			// navigate / fork / set_label params
 			entryId: Type.Optional(Type.String({ description: "Entry ID for navigate, fork, or set_label. Required for these actions; fork requires a user-message entry." })),
 			label: Type.Optional(Type.String({ description: "Label for set_label. Omit to clear the entry's label." })),
 			message: Type.Optional(Type.String({ description: "User message after navigate or fork (omit to leave idle)." })),
 			summarize: Type.Optional(Type.Boolean({ description: "Summarize the abandoned branch for navigate (default: false)." })),
 			customInstructions: Type.Optional(Type.String({ description: "Summarization instructions for navigate or compact." })),
-			// search params
 			keyword: Type.Optional(Type.String({ description: "Case-insensitive keyword for search across the entire Session tree. Required for search." })),
-			// list params
 			scope: Type.Optional(StringEnum(["branch", "all"] as const, { description: "Scope for list (default: branch). branch shows current-branch entries; all shows a Session-wide branch overview." })),
 			filter: Type.Optional(StringEnum(["default", "user-only", "no-tools", "labeled-only", "all"] as const, {
 				description: "Entry filter for list with scope=branch (default: default). default hides settings entries; user-only shows user messages; no-tools hides settings entries and tool results; labeled-only shows labeled entries; all shows everything.",
@@ -124,7 +121,6 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 		},
 		async execute(_id, params, signal, _onUpdate, ctx) {
 			switch (params.action) {
-				// ── list ─────────────────────────────────────────────
 				case "list": {
 					const scope = params.scope ?? "branch";
 					const limit = clampLimit(params.limit, 20, 200);
@@ -161,7 +157,6 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 						};
 					}
 
-					// Branch view — linear, supports filter
 					let entries = ctx.sessionManager.getBranch() as any[];
 
 					if (params.types && params.types.length > 0) {
@@ -179,7 +174,7 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 									return ctx.sessionManager.getLabel(e.id) !== undefined;
 								case "all":
 									return true;
-								default: // "default"
+								default:
 									return !SETTINGS_TYPES.has(e.type);
 							}
 						});
@@ -214,7 +209,6 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 					};
 				}
 
-				// ── search ──────────────────────────────────────────
 				case "search": {
 					if (!params.keyword) {
 						throw new Error("`keyword` is required for search.");
@@ -224,7 +218,6 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 					const offset = clampLimit(params.offset, 0, Number.MAX_SAFE_INTEGER);
 					if (signal?.aborted) throw new Error("Tree search cancelled.");
 
-					// Search entire tree, not just current branch
 					const tree = ctx.sessionManager.getTree();
 					const branchIds = new Set(ctx.sessionManager.getBranch().map((e: any) => e.id));
 					const allEntries: any[] = [];
@@ -239,7 +232,6 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 						}
 					}
 
-					// Sort by timestamp descending (newest first)
 					allEntries.sort((a, b) => {
 						const ta = Date.parse(a.timestamp || "") || 0;
 						const tb = Date.parse(b.timestamp || "") || 0;
@@ -281,7 +273,6 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 					};
 				}
 
-				// ── labels ──────────────────────────────────────────
 				case "labels": {
 					const limit = clampLimit(params.limit, 20, 200);
 					const offset = Math.max(0, Math.trunc(params.offset ?? 0));
@@ -324,7 +315,6 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 					};
 				}
 
-				// ── set_label ───────────────────────────
 				case "set_label": {
 					if (!params.entryId) {
 						throw new Error("`entryId` is required for set_label.");
@@ -334,7 +324,6 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 						throw new Error(`Entry not found: ${params.entryId}`);
 					}
 
-					// Clear label if none provided
 					if (!params.label) {
 						pi.setLabel(params.entryId, undefined);
 						return {
@@ -343,7 +332,6 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 						};
 					}
 
-					// Reject collisions with existing labels on other entries
 					const allEntries = ctx.sessionManager.getEntries();
 					for (const e of allEntries) {
 						const eid = (e as any).id;
@@ -360,7 +348,6 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 					};
 				}
 
-				// ── navigate ────────────────────────────────────────
 				case "navigate": {
 					if (!params.entryId) {
 						throw new Error("`entryId` is required for navigate.");
@@ -385,7 +372,6 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 					});
 				}
 
-				// ── fork ────────────────────────────────────────────
 				case "fork": {
 					if (!params.entryId) {
 						throw new Error("`entryId` is required for fork.");
@@ -407,7 +393,6 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 					});
 				}
 
-				// ── compact ─────────────────────────────────────────
 				case "compact": {
 					scheduleCompaction(ctx, {
 						customInstructions: params.customInstructions,

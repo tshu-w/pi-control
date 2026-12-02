@@ -1,16 +1,3 @@
-/**
- * Branch-grouped session overview for tree(scope="all").
- *
- * Shows the session as a shallow tree:
- *   - current branch as spine
- *   - side branches grouped under their fork points
- *
- * No semantic-memory awareness — tree is the structural layer.
- * Labels on entries are shown if present.
- */
-
-// ── Types ───────────────────────────────────────────
-
 export interface TreeNode {
 	entry: { id: string; [key: string]: any };
 	children: TreeNode[];
@@ -58,8 +45,6 @@ export interface GroupedOverview {
 	hasMore: boolean;
 	forkPoints: ForkPointGroup[];
 }
-
-// ── Helpers ─────────────────────────────────────────
 
 function inline(text: string, max = 80): string {
 	return text.replace(/\n/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
@@ -152,8 +137,6 @@ function indexTree(roots: TreeNode[]): Map<string, TreeNode> {
 	return byId;
 }
 
-// ── Core ────────────────────────────────────────────
-
 function summarizeSideBranch(familyRoot: TreeNode): SideBranchSummary {
 	let descendantLeafCount = 0;
 	let latestLeaf: TreeNode | null = null;
@@ -161,8 +144,6 @@ function summarizeSideBranch(familyRoot: TreeNode): SideBranchSummary {
 	let latestPathLen = 0;
 	let latestRepresentative: TreeNode = familyRoot;
 
-	// Iterative DFS. Each frame carries the nearest ancestor with a non-empty
-	// preview so the representative entry can be computed without path arrays.
 	type Frame = { node: TreeNode; ancestorWithPreview: TreeNode | null; depth: number };
 	const stack: Frame[] = [{ node: familyRoot, ancestorWithPreview: null, depth: 1 }];
 	while (stack.length > 0) {
@@ -210,7 +191,6 @@ export function buildGroupedOverview(
 	const currentBranchIds = new Set(currentBranchEntries.map((e: any) => e.id));
 	const byId = indexTree(roots);
 
-	// Collect fork points (current branch entries that have off-branch children)
 	const forkPoints: ForkPointGroup[] = [];
 	let totalSideBranches = 0;
 
@@ -222,7 +202,6 @@ export function buildGroupedOverview(
 		if (offBranchChildren.length === 0) continue;
 
 		const branches = offBranchChildren.map(child => summarizeSideBranch(child));
-		// Sort branches within fork point: newest first, then by tip id for stability
 		branches.sort((a, b) => {
 			const ta = Date.parse(a.lastActive || "") || 0;
 			const tb = Date.parse(b.lastActive || "") || 0;
@@ -238,7 +217,6 @@ export function buildGroupedOverview(
 		totalSideBranches += branches.length;
 	}
 
-	// Fork points are in branch order (root→tip). Reverse so newest fork point first.
 	forkPoints.reverse();
 
 	const page = forkPoints.slice(offset, offset + limit);
@@ -262,8 +240,6 @@ export function buildGroupedOverview(
 		forkPoints: page,
 	};
 }
-
-// ── Render ──────────────────────────────────────────
 
 function fmtEntry(entry: EntrySummary): string {
 	const ts = entry.timestamp ? entry.timestamp.slice(0, 19) : "";

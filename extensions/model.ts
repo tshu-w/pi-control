@@ -15,13 +15,6 @@ function scopedModels(ctx: any, available: any[]): any[] {
 		: available;
 }
 
-/**
- * Resolve a model by id (and optional provider), preferring scoped models.
- *
- * If `provider` is given, looks up directly via the registry.
- * If not, prefers a scoped match (matching settings.json `enabledModels`),
- * then falls back to any available model with the same id.
- */
 async function resolveModel(
 	ctx: any,
 	provider: string | undefined,
@@ -103,14 +96,11 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 			action: StringEnum(["list", "switch", "consult"] as const, {
 				description: "Action to perform",
 			}),
-			// switch / consult params
 			modelId: Type.Optional(Type.String({ description: "Model ID or provider/modelId for switch or consult. Required for both." })),
 			provider: Type.Optional(Type.String({ description: "Model provider for switch or consult. Optional when modelId includes the provider or identifies a unique model." })),
 			thinkingLevel: Type.Optional(StringEnum(THINKING_LEVELS, { description: "Thinking level for switch or consult." })),
 			message: Type.Optional(Type.String({ description: "User message to start the next turn after switch." })),
-			// consult params
 			prompt: Type.Optional(Type.String({ description: "Prompt for consult. Required for consult." })),
-			// list params
 			scope: Type.Optional(StringEnum(["scoped", "all"] as const, { description: "Model scope for list (default: scoped). scoped uses configured models, or all available models if none are configured; all lists every available model." })),
 			filter: Type.Optional(Type.String({ description: "Case-insensitive substring filter on provider, model ID, or model name for list." })),
 			limit: Type.Optional(Type.Integer({ description: "Maximum results for list (default: 20, max: 200).", minimum: 1, maximum: 200, default: 20 })),
@@ -169,7 +159,6 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 		},
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			switch (params.action) {
-				// ── list ─────────────────────────────────────────────
 				case "list": {
 					const scope = params.scope ?? "scoped";
 					const available = await ctx.modelRegistry.getAvailable();
@@ -221,7 +210,6 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 					};
 				}
 
-				// ── switch ──────────────────────────────────────────
 				case "switch": {
 					if (!params.modelId) {
 						throw new Error("`modelId` is required for switch.");
@@ -238,8 +226,6 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 						throw new Error(`No API key for ${model.provider}/${model.id}.`);
 					}
 
-					// The model change (and thinking level) applies on agent_settled, so
-					// each turn belongs to exactly one model.
 					const scheduled = scheduleDeferred(ctx, `model switch to ${model.provider}/${model.id}`, async () => {
 						const ok = await pi.setModel(model);
 						if (!ok) throw new Error(`No API key for ${model.provider}/${model.id}.`);
@@ -259,7 +245,6 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 					};
 				}
 
-				// ── consult ─────────────────────────────────────────
 				case "consult": {
 					if (!params.modelId || !params.prompt) {
 						throw new Error("`modelId` and `prompt` are required for consult.");

@@ -16,28 +16,18 @@ import { ExtensionRunner, type ExtensionAPI, type ExtensionCommandContext } from
 
 export const BRIDGE_COMMAND = "pi-control-internal";
 
-// ── Types ───────────────────────────────────────────────────
-
-/** At most one action is pending per session; see scheduleAction(). */
 export type PendingAction =
 	| { kind: "resume"; file: string; message?: string }
 	| { kind: "new"; parentSession?: string; message?: string }
 	| { kind: "nav"; targetId: string; summarize?: boolean; customInstructions?: string; message?: string }
 	| { kind: "fork"; id: string; message?: string }
 	| { kind: "reload"; message?: string }
-	/** Requested by a third-party handler run through the commands router. */
 	| { kind: "rawOp"; token: symbol; label: string; exec: (ctx: ExtensionCommandContext) => Promise<{ cancelled?: boolean } | void> }
-	/** Public-API work run inline on agent_settled (model switch). */
 	| { kind: "deferred"; label: string; exec: () => Promise<void> };
-
-// ── Session-scoped state ────────────────────────────────────
 
 interface CommandState {
 	pending: PendingAction | null;
-	/** Set while an action executes. Occupies the single slot so nothing
-	 *  schedules a second transition while the first is mid-teardown. */
 	inFlight: { kind: string; label: string } | null;
-	/** Token the bridge command must receive; set when it is dispatched. */
 	dispatchToken: string | null;
 	/** Follow-up queued behind the bridge command for navigate and reload.
 	 *  It is the first extension input after the command finishes (`ready`),
@@ -74,15 +64,10 @@ function stateFor(owner: CommandOwner, create = false): CommandState | undefined
 	return state;
 }
 
-// ── Accessors ───────────────────────────────────────────────
-
-/** True while the session's single slot is occupied — by a scheduled action or
- *  one currently executing. */
 export function hasPending(owner: CommandOwner): boolean {
 	const state = stateFor(owner);
 	return state?.pending != null || state?.inFlight != null;
 }
-/** True only when an action is scheduled but not yet claimed. */
 export function hasQueuedAction(owner: CommandOwner): boolean { return stateFor(owner)?.pending != null; }
 const KIND_LABELS: Record<string, string> = {
 	resume: "session switch",
@@ -94,13 +79,11 @@ const KIND_LABELS: Record<string, string> = {
 function actionLabel(action: PendingAction): string {
 	return "label" in action ? action.label : KIND_LABELS[action.kind]!;
 }
-/** Why the session's single slot is taken, e.g. "a fork is already scheduled". */
 function busyReason(state: CommandState): string | undefined {
 	if (state.inFlight) return `a ${state.inFlight.label} is in progress`;
 	if (state.pending) return `a ${actionLabel(state.pending)} is already scheduled`;
 	return undefined;
 }
-/** The ExtensionRunner instance captured for this session. */
 export function getRunner(owner: CommandOwner): any { return stateFor(owner)?.runner ?? null; }
 
 export function clearPending(owner: CommandOwner): void {
@@ -109,15 +92,11 @@ export function clearPending(owner: CommandOwner): void {
 }
 
 export interface ScheduleParams {
-	/** The action to schedule. */
 	action: PendingAction;
-	/** Success text shown to the model when the action was scheduled. */
 	successText: string;
-	/** Persisted metadata for rendering, state, or follow-up location. */
 	details?: Record<string, any>;
 }
 
-/** Router-facing helper: validate the slot, store the action, end the turn. */
 export function scheduleAction(owner: CommandOwner, params: ScheduleParams): { content: Array<{ type: "text"; text: string }>; details: Record<string, any>; terminate: true } {
 	const state = stateFor(owner, true)!;
 	const busy = busyReason(state);
@@ -132,7 +111,6 @@ export function scheduleAction(owner: CommandOwner, params: ScheduleParams): { c
 	};
 }
 
-/** Schedule public-API work for agent_settled. Any pending action rejects the request. */
 export function scheduleDeferred(owner: CommandOwner, label: string, exec: () => Promise<void>): { ok: true } | { ok: false; reason: string } {
 	const state = stateFor(owner, true)!;
 	const busy = busyReason(state);
@@ -141,7 +119,6 @@ export function scheduleDeferred(owner: CommandOwner, label: string, exec: () =>
 	return { ok: true };
 }
 
-/** Lower-level helper for the commands router. Returns the reason if busy. */
 export function scheduleRawOp(owner: CommandOwner, label: string, exec: (ctx: ExtensionCommandContext) => Promise<{ cancelled?: boolean } | void>): { ok: true; token: symbol } | { ok: false; reason: string } {
 	const state = stateFor(owner, true)!;
 	const busy = busyReason(state);
@@ -162,8 +139,6 @@ export function clearPendingRawOp(owner: CommandOwner, token: symbol): boolean {
 	return true;
 }
 
-// ── Patch ───────────────────────────────────────────────────
-
 export function patchBindCommandContext(): boolean {
 	if (registry.patched) return true;
 	try {
@@ -171,8 +146,6 @@ export function patchBindCommandContext(): boolean {
 		if (typeof current !== "function") return false;
 
 		ExtensionRunner.prototype.bindCommandContext = function (actions: any) {
-			// Capture the runner so the commands router can call getCommand() /
-			// createCommandContext().
 			stateFor(this, true)!.runner = actions ? this : null;
 			return current.call(this, actions);
 		};
@@ -182,8 +155,6 @@ export function patchBindCommandContext(): boolean {
 		return false;
 	}
 }
-
-// ── Execute pending actions ─────────────────────────────────
 
 type Notify = (msg: string, level: "info" | "warning" | "error") => void;
 
@@ -269,14 +240,11 @@ export function registerBridge(pi: ExtensionAPI): void {
 	});
 }
 
-/** Returns true when the action took effect. */
 async function runAction(ctx: ExtensionCommandContext, action: Exclude<PendingAction, { kind: "deferred" }>, notify?: Notify): Promise<boolean> {
 	const reportError = (message: string, error: unknown) => {
 		if (notify) notify(`${message}: ${error}`, "error");
 		else console.error(`[pi-control] ${message}:`, error);
 	};
-	// Cancellations must stay observable in headless (RPC/SDK) runs too, where
-	// notify is undefined — fall back to console instead of dropping them.
 	const reportWarning = (message: string) => {
 		if (notify) notify(message, "warning");
 		else console.warn(`[pi-control] ${message}`);
@@ -288,7 +256,6 @@ async function runAction(ctx: ExtensionCommandContext, action: Exclude<PendingAc
 		}
 		return true;
 	};
-	// Sends `message` in the replaced session.
 	const withMessage = (message: string | undefined) => {
 		if (!message) return undefined;
 		return async (newCtx: any) => {

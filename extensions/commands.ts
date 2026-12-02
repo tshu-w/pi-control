@@ -47,15 +47,6 @@ interface MediatedContext {
 	getTransitionRequest(): DeferredTransitionRequested | null;
 }
 
-/**
- * Wrap a real ExtensionCommandContext so that:
- *   - the five session-transition methods reschedule + throw
- *   - ui.notify is captured
- *   - ui.select/confirm/input throw if no real UI
- *
- * We construct via Object.create so the underlying ctx remains functional for
- * any property we did not override (cwd, sessionManager, exec, etc.).
- */
 function mediateCtx(ctx: any, capture: Capture): MediatedContext {
 	const hasUI: boolean = !!ctx?.hasUI;
 	let rawOpToken: symbol | null = null;
@@ -68,8 +59,6 @@ function mediateCtx(ctx: any, capture: Capture): MediatedContext {
 			throw transitionRequest;
 		}
 		rawOpToken = result.token;
-		// Synchronous throw is intentional: even handlers that forget to `await`
-		// ctx.newSession()/fork()/... must stop immediately.
 		transitionRequest = new DeferredTransitionRequested(op);
 		throw transitionRequest;
 	};
@@ -102,11 +91,6 @@ function mediateCtx(ctx: any, capture: Capture): MediatedContext {
 	};
 
 	const mediated: any = Object.create(ctx);
-	// IMPORTANT: ExtensionContext exposes `ui` as a getter on its prototype —
-	// plain assignment via `mediated.ui = ...` throws "only a getter".
-	// defineProperty on the wrapper installs an own data property that shadows
-	// the prototype's getter. Use the same uniform path for the five session-
-	// transition methods so overrides always win.
 	const override = (name: string, value: any) => {
 		Object.defineProperty(mediated, name, { value, writable: true, configurable: true, enumerable: true });
 	};
@@ -270,10 +254,6 @@ export function registerCommandsRouter(pi: ExtensionAPI) {
 					try {
 						mediated = mediateCtx(realCtx, capture);
 						await cmd.handler(args, mediated.ctx);
-						// Defensive: handler may have caught DeferredTransitionRequested and
-						// resumed normally. Letting its queued transition fire on agent_settled
-						// would surprise the model, so cancel only the rawOp scheduled by
-						// this command run (never another router's pending action).
 						const swallowedTransition = mediated.getTransitionRequest();
 						if (swallowedTransition) {
 							if (mediated.clearOwnPendingRawOp()) {
@@ -297,8 +277,6 @@ export function registerCommandsRouter(pi: ExtensionAPI) {
 								terminate: true,
 							};
 						}
-						// Non-sentinel throw: if this command queued a transition before
-						// throwing, drop it. Partial mid-flight state is not safe to apply.
 						const request = mediated?.getTransitionRequest();
 						if (request && mediated?.clearOwnPendingRawOp()) {
 							capture.notifications.push({
