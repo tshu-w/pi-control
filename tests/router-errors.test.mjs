@@ -88,9 +88,17 @@ test("tree rejects invalid parameters, targets and label collisions without muta
 	}
 	assert.deepEqual(mutations, []);
 	assert.equal(hasPending(ctx), false);
-	const noOp = await execute({ action: "navigate", entryId: "entry-1" }, ctx);
+	const assistantLeaf = { sessionManager: { ...ctx.sessionManager, getLeafId: () => "entry-2" } };
+	const noOp = await execute({ action: "navigate", entryId: "entry-2" }, assistantLeaf);
 	assert.match(noOp.content[0].text, /Already at entry/);
-	assert.equal(hasPending(ctx), false);
+	assert.equal(hasPending(assistantLeaf), false);
+	const userLeaf = await execute({ action: "navigate", entryId: "entry-1" }, ctx);
+	assert.equal(userLeaf.details.scheduled, "navigate");
+	assert.equal(hasPending(ctx), true);
+	const custom = { id: "entry-3", type: "custom_message", content: "note" };
+	const customLeaf = { sessionManager: { ...ctx.sessionManager, getEntry: (id) => id === custom.id ? custom : undefined, getLeafId: () => custom.id } };
+	const customNav = await execute({ action: "navigate", entryId: custom.id }, customLeaf);
+	assert.equal(customNav.details.scheduled, "navigate");
 	const empty = await execute({ action: "search", keyword: "missing" }, ctx);
 	assert.equal(empty.details.matches, 0);
 });

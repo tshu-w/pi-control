@@ -354,7 +354,8 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 					if (!navEntry) {
 						throw new Error(`Entry not found: ${params.entryId}`);
 					}
-					if (navEntry.id === ctx.sessionManager.getLeafId()) {
+					const movesToParent = (navEntry.type === "message" && navEntry.message.role === "user") || navEntry.type === "custom_message";
+					if (navEntry.id === ctx.sessionManager.getLeafId() && !movesToParent) {
 						return { content: [{ type: "text", text: `Already at entry: ${navEntry.id}` }], details: { entryId: navEntry.id } };
 					}
 					return scheduleAction(ctx, {
