@@ -6,7 +6,8 @@ import {
 	hasPending, getRunner,
 } from "../extensions/command-actions.ts";
 
-const owner = {};
+let leafId = "entry-0";
+const owner = { getLeafId: () => leafId };
 const schedule = (action, target = owner) => scheduleAction(target, { action, successText: "scheduled", details: {} });
 
 function bridge() {
@@ -119,6 +120,13 @@ test("navigate and reload queue the follow-up behind the command and drop it whe
 	await b.run(tokenOf(await b.settle()));
 	b.agentStart();
 	assert.equal(b.input("unrelated"), undefined, "a follow-up consumed by an earlier input handler leaves no state behind");
+
+	b.set({});
+	leafId = "entry-1";
+	schedule({ kind: "nav", targetId: "entry-1", message: "go on" });
+	await b.run(tokenOf(await b.settle()));
+	assert.deepEqual(b.input("go on"), { action: "handled" }, "the follow-up is dropped when navigating to the leaf leaves it in place");
+	leafId = "entry-0";
 
 	b.set({ throwError: new Error("boom") });
 	schedule({ kind: "reload", message: "after reload" });

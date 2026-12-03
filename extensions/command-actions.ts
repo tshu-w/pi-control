@@ -284,11 +284,14 @@ async function runAction(ctx: ExtensionCommandContext, action: Exclude<PendingAc
 				return done(await ctx.switchSession(action.file, { withSession: withMessage(action.message) }), "Session switch cancelled");
 			case "new":
 				return done(await ctx.newSession({ parentSession: action.parentSession, withSession: withMessage(action.message) }), "New session cancelled");
-			case "nav":
-				return done(await ctx.navigateTree(action.targetId, {
+			case "nav": {
+				const wasLeaf = ctx.sessionManager.getLeafId() === action.targetId;
+				const navigated = done(await ctx.navigateTree(action.targetId, {
 					summarize: action.summarize,
 					customInstructions: action.customInstructions,
 				}), "Navigation cancelled");
+				return navigated && !(wasLeaf && ctx.sessionManager.getLeafId() === action.targetId);
+			}
 			case "fork":
 				return done(await ctx.fork(action.id, { withSession: withMessage(action.message) }), "Fork cancelled");
 			case "reload":
