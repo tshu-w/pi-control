@@ -82,6 +82,30 @@ test("cancellation rejects instead of returning partial results", async () => {
 	);
 });
 
+test("cwd search falls back when the first line cannot settle the filter", async () => {
+	const cwd = "/proj/汉字";
+	const header = JSON.stringify({ type: "session", cwd });
+	const otherHeader = JSON.stringify({ type: "session", cwd: "/other" });
+	const message = JSON.stringify(userMsg("prefix probe match"));
+	const fixtures = [
+		{ lines: [header + "\r", message], matches: true },
+		{ lines: [JSON.stringify({ type: "session", cwd, padding: "x".repeat(4096) }), message], matches: true },
+		{ lines: [otherHeader + " ".repeat(4096) + "invalid", header, message], matches: true },
+		{ lines: [JSON.stringify({ type: "unknown", cwd: "/other" }), header, message], matches: true },
+		{ lines: ['{"type":"session"}', header, message], matches: false },
+		{ lines: [otherHeader, header, message], matches: false },
+	];
+	const expected = [];
+	for (const { lines, matches } of fixtures) {
+		const file = writeSession({ entries: [] });
+		fs.writeFileSync(file, lines.join("\n"));
+		if (matches) expected.push(file);
+	}
+
+	const results = await scanSessions("prefix probe match", Infinity, undefined, { scope: "cwd", cwd });
+	assert.deepEqual(results.map(({ file }) => file).sort(), expected.sort());
+});
+
 test("router limits reject unbounded page sizes", () => {
 	assert.equal(clampLimit(1_000_000, 10, 100), 100);
 	assert.equal(clampLimit(-10, 10, 100), 0);
