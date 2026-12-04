@@ -59,11 +59,11 @@ export function clampLimit(value: unknown, fallback: number, maximum: number): n
 
 const PI_CONTROL_TOOL_NAMES = new Set(["sessions", "tree", "models", "commands"]);
 
-function readScopedSessionFile(file: string, cwd: string, prefix: Buffer): string | undefined {
+function readScopedSessionFile(file: string, cwd: string): string | undefined {
 	const fd = fs.openSync(file, "r");
 	try {
-		let length = 0;
-		try { length = fs.readSync(fd, prefix, 0, prefix.length, 0); } catch {}
+		const prefix = Buffer.alloc(4096);
+		const length = fs.readSync(fd, prefix, 0, prefix.length, 0);
 		const end = prefix.subarray(0, length).indexOf(0x0a);
 		if (end !== -1) {
 			const header = parseJsonRecord(prefix.toString("utf-8", 0, end));
@@ -75,11 +75,11 @@ function readScopedSessionFile(file: string, cwd: string, prefix: Buffer): strin
 	}
 }
 
-function listSessionFiles(): Array<{ file: string; mtime: number; regularFile: boolean }> {
+function listSessionFiles(): Array<{ file: string; mtime: number }> {
 	const sessionsDir = getSessionsDir();
 	if (!fs.existsSync(sessionsDir)) return [];
 
-	const all: ReturnType<typeof listSessionFiles> = [];
+	const all: Array<{ file: string; mtime: number }> = [];
 	for (const subdir of fs.readdirSync(sessionsDir)) {
 		const subdirPath = path.join(sessionsDir, subdir);
 		let stat: fs.Stats;
@@ -90,7 +90,7 @@ function listSessionFiles(): Array<{ file: string; mtime: number; regularFile: b
 			const fullPath = path.join(subdirPath, file);
 			try {
 				const fstat = fs.statSync(fullPath);
-				all.push({ file: fullPath, mtime: fstat.mtimeMs, regularFile: fstat.isFile() });
+				all.push({ file: fullPath, mtime: fstat.mtimeMs });
 			} catch {}
 		}
 	}
@@ -120,17 +120,14 @@ export async function scanSessions(
 	const results: SessionScanResult[] = [];
 
 	if (signal?.aborted) throw new Error("Session search cancelled.");
-	const prefix = filterCwd ? Buffer.alloc(4096) : undefined;
-	for (const { file, regularFile } of listSessionFiles()) {
+	for (const { file } of listSessionFiles()) {
 		if (results.length >= limit) break;
 		await setImmediate();
 		if (signal?.aborted) throw new Error("Session search cancelled.");
 
 		let raw: string | undefined;
 		try {
-			raw = filterCwd && prefix && regularFile
-				? readScopedSessionFile(file, filterCwd, prefix)
-				: fs.readFileSync(file, "utf-8");
+			raw = filterCwd ? readScopedSessionFile(file, filterCwd) : fs.readFileSync(file, "utf-8");
 		} catch { continue; }
 		if (raw === undefined || (lowerKw && !raw.toLowerCase().includes(lowerKw))) continue;
 
