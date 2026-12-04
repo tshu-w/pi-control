@@ -14,10 +14,12 @@ function bridge() {
 	const handlers = {};
 	const commands = {};
 	const sent = [];
+	const recorded = [];
 	const pi = {
 		on: (event, handler) => { (handlers[event] ??= []).push(handler); },
 		registerCommand: (name, options) => { commands[name] = options; },
 		sendUserMessage: (text, options) => { sent.push([text, options]); },
+		sendMessage: (message, options) => { recorded.push([message, options]); },
 	};
 	registerBridge(pi);
 	const calls = [];
@@ -49,7 +51,7 @@ function bridge() {
 	const run = (args, commandCtx = ctx()) => commands[BRIDGE_COMMAND].handler(args, commandCtx);
 	const input = (text, source = "extension", sessionManager = owner) => handlers.input[0]({ type: "input", text, source }, { sessionManager });
 	const agentStart = (sessionManager = owner) => handlers.agent_start[0]({ type: "agent_start" }, { sessionManager });
-	return { commands, calls, notes, ctx, settle, shutdown, run, input, agentStart, set: (value) => { behavior = value; } };
+	return { commands, calls, notes, recorded, ctx, settle, shutdown, run, input, agentStart, set: (value) => { behavior = value; } };
 }
 
 const tokenOf = ([[text]]) => text.split(" ")[1];
@@ -182,6 +184,25 @@ test("cancellations and failures are reported", async () => {
 		await b.run(tokenOf(await b.settle()));
 	} finally { console.warn = origWarn; }
 	assert.deepEqual(warns, ["[pi-control] Session switch cancelled"], "headless runs report on the console");
+	assert.deepEqual(b.recorded, [], "other actions are not recorded in the session");
+});
+
+test("a failed or cancelled navigation is recorded in the session, with or without a UI", async () => {
+	const b = bridge();
+	// As when the branch summary fails in a Session an RPC client drives.
+	b.set({ throwError: new Error("Branch summarization failed: stale") });
+	schedule({ kind: "nav", targetId: "entry-1", summarize: true });
+	await b.run(tokenOf(await b.settle()));
+	b.set({ cancelled: true });
+	schedule({ kind: "nav", targetId: "entry-1" });
+	await b.run(tokenOf(await b.settle()), b.ctx(owner, true));
+	const message = (content) => [{ customType: "pi-control", content, display: true }, undefined];
+	assert.deepEqual(b.recorded, [
+		message("Tree navigation failed: Error: Branch summarization failed: stale"),
+		message("Navigation cancelled"),
+	], "recorded without starting a turn");
+	assert.deepEqual(b.notes, [], "not notified as well");
+	assert.equal(hasPending(owner), false);
 });
 
 test("command-requested transitions run with the bridge command context", async () => {

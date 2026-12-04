@@ -223,7 +223,11 @@ export function registerBridge(pi: ExtensionAPI): void {
 			if (!action || action.kind === "deferred") return;
 			state.pending = null;
 			state.inFlight = { kind: action.kind, label: actionLabel(action) };
-			const notify: Notify | undefined = ctx.hasUI ? (msg, level) => ctx.ui.notify(msg, level) : undefined;
+			// A failed navigation leaves the Session in place, so it is recorded there,
+			// where the model and RPC clients that drop notifications see it.
+			const notify: Notify | undefined = action.kind === "nav"
+				? (msg) => pi.sendMessage({ customType: "pi-control", content: msg, display: true })
+				: ctx.hasUI ? (msg, level) => ctx.ui.notify(msg, level) : undefined;
 			let done = false;
 			try {
 				// A prompt that raced the settled event finishes before the
