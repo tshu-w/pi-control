@@ -13,7 +13,7 @@
 	"repository": "github:tshu-w/pi-control",
 	"type": "module",
 	"scripts": {
-		"test": "tsc -p tsconfig.json && node --test tests/*.test.mjs"
+		"test": "tsc -p tsconfig.json && node tests/run.mjs --test tests/*.test.mjs"
 	},
 	"pi": {
 		"extensions": [
