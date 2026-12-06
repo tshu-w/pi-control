@@ -85,14 +85,12 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 		constrainedSampling: { type: "json_schema", strict: "prefer" },
 		label: "Models",
 		description: [
-			"List available models, switch the active model, or consult another model.",
+			"List available models, switch the active model, or consult another model. switch takes effect after the current turn.",
 			"consult returns a one-shot response without tools or a change to the active model.",
 		].join(" "),
 		promptSnippet: "List, switch, or consult models",
 		promptGuidelines: [
-			"Use models(action='list') to discover available scoped models when the target is uncertain.",
 			"Prefer scoped models; use scope='all' only when the user asks or scoped results are insufficient.",
-			"models(action='switch') takes effect after the current turn; finish your turn after calling it.",
 		],
 		parameters: Type.Object({
 			action: stringEnum(["list", "switch", "consult"] as const, {

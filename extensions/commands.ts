@@ -124,7 +124,6 @@ export function registerCommandsRouter(pi: ExtensionAPI) {
 		description: "List and run registered extension slash commands.",
 		promptSnippet: "List and run registered extension slash commands",
 		promptGuidelines: [
-			"Use commands(action='list') when the command name is unknown or ambiguous.",
 			"Use sessions, tree, and models directly for their respective operations.",
 		],
 		parameters: Type.Object({

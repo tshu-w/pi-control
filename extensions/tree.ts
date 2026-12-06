@@ -19,13 +19,11 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 		label: "Tree",
 		description: [
 			"Browse and navigate the current Session tree, search entries, manage labels, fork a new Session before a user message, or compact model context.",
-			"compact takes effect after the current tool batch, before the next model request.",
+			"navigate and fork take effect after the current turn; compact takes effect after the current tool batch, before the next model request.",
 		].join(" "),
 		promptSnippet: "Browse and navigate the current Session tree",
 		promptGuidelines: [
-			"Use tree(action='list') or tree(action='search') when the target entry is unknown.",
 			"Use tree(action='navigate') for user-approved changes to the active branch.",
-			"tree with action='navigate' or 'fork' takes effect after the current turn; finish your turn after calling it.",
 		],
 		parameters: Type.Object({
 			action: stringEnum(["list", "search", "labels", "set_label", "navigate", "fork", "compact"] as const, {

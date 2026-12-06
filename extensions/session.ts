@@ -14,13 +14,11 @@ export function registerSessionsRouter(pi: ExtensionAPI) {
 		label: "Sessions",
 		description: [
 			"Manage Sessions: inspect state, search, resume, create, rename, queue user messages, or reload extensions and runtime.",
-			"resume and new replace the active Session and its context.",
+			"resume and new replace the active Session and its context. resume, new, and reload take effect after the current turn.",
 		].join(" "),
 		promptSnippet: "Manage Sessions",
 		promptGuidelines: [
-			"Use sessions(action='search') when the Session file to resume is unknown.",
 			"Use sessions(action='resume') or sessions(action='new') for user-approved Session changes.",
-			"sessions with action='resume', 'new', or 'reload' takes effect after the current turn; finish your turn after calling it.",
 		],
 		parameters: Type.Object({
 			action: stringEnum(["info", "search", "resume", "new", "name", "queue_message", "reload"] as const, {
