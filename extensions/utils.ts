@@ -222,15 +222,16 @@ export function getEntryText(entry: SessionEntry | Record<string, unknown>): str
 	switch (entry.type) {
 		case "message": {
 			const msg = "message" in entry && isRecord(entry.message) ? entry.message : null;
-			if (!msg) return "";
+			if (!msg || msg.role === "system") return "";
 			if (msg.role === "toolResult" && typeof msg.toolName === "string" && PI_CONTROL_TOOL_NAMES.has(msg.toolName)) return "";
 			return extractAllText(msg.content);
 		}
 		case "compaction":
 		case "branch_summary":
 			return "summary" in entry && typeof entry.summary === "string" ? entry.summary : "";
+		// Text blocks too, as an Agent's result with images has them.
 		case "custom_message":
-			return "content" in entry && typeof entry.content === "string" ? entry.content : "";
+			return "content" in entry ? extractAllText(entry.content) : "";
 		default:
 			return "";
 	}
@@ -282,7 +283,7 @@ export function formatEntryPreview(entry: SessionEntry): string {
 		case "custom":
 			return `[${id}] ${ts} custom: ${entry.customType}`;
 		case "custom_message": {
-			const content = typeof entry.content === "string" ? entry.content : "";
+			const content = extractAllText(entry.content);
 			return `[${id}] ${ts} custom_message: [${entry.customType}] ${content.slice(0, 80).replace(/\n/g, " ")}`;
 		}
 		default:

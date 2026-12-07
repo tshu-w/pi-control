@@ -636,3 +636,16 @@ test("tree search pages all matching branches newest-first and supports cancella
 	controller.abort();
 	await assert.rejects(pending, /cancelled/);
 });
+
+test("tree search reads custom messages' text blocks and leaves out system messages", async () => {
+	const entries = [
+		{ id: "entry001", type: "message", timestamp: "2026-08-01T00:00:01.000Z", message: { role: "system", content: "needle in the prompt" } },
+		{ id: "entry002", type: "custom_message", timestamp: "2026-08-01T00:00:02.000Z", customType: "agent-result", content: [{ type: "image", data: "", mimeType: "image/png" }, { type: "text", text: "Found the needle" }] },
+		{ id: "entry003", type: "custom_message", timestamp: "2026-08-01T00:00:03.000Z", customType: "note", content: "a needle as a string" },
+	];
+	const ctx = { sessionManager: { getTree: () => entries.map((entry) => ({ entry, children: [] })), getBranch: () => entries } };
+	const result = await register(registerTreeRouter).execute("search", { action: "search", keyword: "NEEDLE" }, undefined, undefined, ctx);
+	assert.equal(result.details.total, 2);
+	assert.match(result.content[0].text, /\[entry003\] .* custom_message: \[note\] a needle as a string\n\[entry002\] .* custom_message: \[agent-result\] Found the needle/);
+	assert.doesNotMatch(result.content[0].text, /entry001/);
+});
