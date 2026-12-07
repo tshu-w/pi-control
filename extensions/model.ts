@@ -5,7 +5,7 @@ import { Type } from "typebox";
 import { formatExpandHint, renderCollapsed, renderToolCall } from "./render-call.js";
 import { clampLimit, stringEnum } from "./utils.js";
 import { scheduleDeferred } from "./command-actions.js";
-import { isOutputTruncated, splitTruncationFooter, styleToolOutput, withToolOutputContract } from "./tool-output.js";
+import { fitRecords, isOutputTruncated, splitTruncationFooter, styleToolOutput, withToolOutputContract } from "./tool-output.js";
 
 const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
@@ -199,13 +199,15 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 						`- ${m.provider}/${m.id} context=${m.contextWindow} reasoning=${m.reasoning ?? false}`
 					);
 
-					const remaining = total - offset - page.length;
+					const render = (some: string[]) => `${header}\n${some.join("\n")}`;
+					const shown = fitRecords(lines, render);
+					const remaining = total - offset - shown;
 					const continuation = remaining > 0
-						? `\n\n[${remaining} more results. Use offset=${offset + page.length} to continue.]`
+						? `\n\n[${remaining} more results. Use offset=${offset + shown} to continue.]`
 						: "";
 					return {
-						content: [{ type: "text", text: `${header}\n${lines.join("\n")}${continuation}` }],
-						details: { scope, total, offset, limit, models: page.map(m => ({ provider: m.provider, id: m.id })) },
+						content: [{ type: "text", text: `${render(lines.slice(0, shown))}${continuation}` }],
+						details: { scope, total, offset, limit, models: page.slice(0, shown).map(m => ({ provider: m.provider, id: m.id })) },
 					};
 				}
 

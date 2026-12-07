@@ -90,7 +90,7 @@ for (const kind of ["models", "commands"]) {
 		checkPage(await setup(kind, []).list(), kind, [], 0, 0, 20);
 	});
 
-	test(`${kind}.list saves the complete oversized page and resumes without skipping items`, async (t) => {
+	test(`${kind}.list keeps whole records: an oversized one is a page of its own, saved in full, and the next page follows it`, async (t) => {
 		const longText = "x".repeat(DEFAULT_MAX_BYTES + 100);
 		const oversizedItems = items.slice(0, 4).map((item, i) => i === 0
 			? { ...item, ...(kind === "models" ? { id: longText } : { description: longText }) }
@@ -104,27 +104,23 @@ for (const kind of ["models", "commands"]) {
 		assert.equal(result.details.total, 4);
 		assert.equal(result.details.offset, 0);
 		assert.equal(result.details.limit, 2);
-		assert.deepEqual(result.details[kind], locators(kind, oversizedItems.slice(0, 2)));
+		assert.deepEqual(result.details[kind], locators(kind, oversizedItems.slice(0, 1)));
 
-		const continuation = "[2 more results. Use offset=2 to continue.]";
-		const pageLines = oversizedItems.slice(0, 2).map(item => kind === "models"
-			? `- ${item.provider}/${item.id} context=${item.contextWindow} reasoning=false`
-			: `/${item.invocationName} — ${item.description} (${item.sourceInfo.source})`);
-		const expectedPage = (kind === "models" ? "no scoped models configured, using all available models:\n" : "")
-			+ pageLines.join("\n") + `\n\n${continuation}`;
+		const continuation = "[3 more results. Use offset=1 to continue.]";
+		const pageLine = kind === "models"
+			? `- ${oversizedItems[0].provider}/${oversizedItems[0].id} context=${oversizedItems[0].contextWindow} reasoning=false`
+			: `/${oversizedItems[0].invocationName} — ${oversizedItems[0].description} (${oversizedItems[0].sourceInfo.source})`;
+		const expectedPage = (kind === "models" ? "no scoped models configured, using all available models:\n" : "") + pageLine + `\n\n${continuation}`;
 		assert.equal(await readFile(fullOutputPath, "utf8"), expectedPage);
 
 		const text = result.content[0].text;
-		assert.ok(!text.includes(pageLines[1]), "later item is omitted from the bounded output but saved in the page file");
 		assert.equal(text.split(continuation).length - 1, 1);
 		assert.ok(text.endsWith(`Full output: ${fullOutputPath}]\n\n${continuation}`));
-		const nextOffset = Number(text.match(/Use offset=(\d+) to continue\./)[1]);
-		const next = await list({ limit: 2, offset: nextOffset });
-		checkPage(next, kind, oversizedItems.slice(2), 4, 2, 2);
+		const next = await list({ limit: 2, offset: 1 });
+		checkPage(next, kind, oversizedItems.slice(1, 3), 4, 1, 2);
 		assert.equal(next.details.truncation, undefined);
-		assert.equal(next.details.fullOutputPath, undefined);
-		assert.doesNotMatch(next.content[0].text, /Full output:/);
-		assert.deepEqual([...result.details[kind], ...next.details[kind]], locators(kind, oversizedItems));
+		const last = await list({ limit: 2, offset: 3 });
+		assert.deepEqual([...result.details[kind], ...next.details[kind], ...last.details[kind]], locators(kind, oversizedItems));
 	});
 
 	test(`${kind}.list retains clampLimit normalization for direct execution`, async () => {

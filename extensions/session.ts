@@ -5,7 +5,7 @@ import { Type } from "typebox";
 import { clampLimit, scanSessions, stringEnum } from "./utils.js";
 import { scheduleAction, hasPending } from "./command-actions.js";
 import { formatExpandHint, renderCollapsed, renderToolCall } from "./render-call.js";
-import { isOutputTruncated, isTruncationNotice, styleToolOutput, withToolOutputContract } from "./tool-output.js";
+import { fitRecords, isOutputTruncated, isTruncationNotice, styleToolOutput, withToolOutputContract } from "./tool-output.js";
 
 export function registerSessionsRouter(pi: ExtensionAPI) {
 	pi.registerTool(withToolOutputContract({
@@ -126,14 +126,16 @@ export function registerSessionsRouter(pi: ExtensionAPI) {
 						return lines.join("\n");
 					});
 
-					const remaining = total - offset - results.length;
+					const render = (some: string[]) => `sessions (${some.length} returned)\n\n${some.join("\n\n")}`;
+					const shown = fitRecords(records, render);
+					const remaining = total - offset - shown;
 					const continuation = remaining > 0
-						? `\n\n[${remaining} more results. Use offset=${offset + results.length} to continue.]`
+						? `\n\n[${remaining} more results. Use offset=${offset + shown} to continue.]`
 						: "";
 					return {
-						content: [{ type: "text", text: `sessions (${results.length} returned)\n\n${records.join("\n\n")}${continuation}` }],
+						content: [{ type: "text", text: `${render(records.slice(0, shown))}${continuation}` }],
 						details: {
-							results: results.map(({ file, sessionId, timestamp, name, cwd }) => ({ sessionFile: file, sessionId, timestamp, name, cwd })),
+							results: results.slice(0, shown).map(({ file, sessionId, timestamp, name, cwd }) => ({ sessionFile: file, sessionId, timestamp, name, cwd })),
 							scope, total, offset, limit,
 						},
 					};

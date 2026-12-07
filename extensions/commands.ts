@@ -10,7 +10,7 @@ import { Type } from "typebox";
 import { getRunner, scheduleRawOp, clearPendingRawOp } from "./command-actions.js";
 import { formatExpandHint, renderCollapsed, renderToolCall } from "./render-call.js";
 import { clampLimit, stringEnum } from "./utils.js";
-import { isOutputTruncated, splitTruncationFooter, styleToolOutput, withToolOutputContract } from "./tool-output.js";
+import { fitRecords, isOutputTruncated, splitTruncationFooter, styleToolOutput, withToolOutputContract } from "./tool-output.js";
 
 const OP_LABELS: Record<string, string> = {
 	newSession: "new session",
@@ -210,15 +210,16 @@ export function registerCommandsRouter(pi: ExtensionAPI) {
 						parts.push(`(${c.sourceInfo.source})`);
 						return parts.join(" ");
 					});
-					const remaining = total - offset - page.length;
+					const shown = fitRecords(lines, (some) => some.join("\n"));
+					const remaining = total - offset - shown;
 					const continuation = remaining > 0
-						? `\n\n[${remaining} more results. Use offset=${offset + page.length} to continue.]`
+						? `\n\n[${remaining} more results. Use offset=${offset + shown} to continue.]`
 						: "";
 					return {
-						content: [{ type: "text", text: lines.join("\n") + continuation }],
+						content: [{ type: "text", text: lines.slice(0, shown).join("\n") + continuation }],
 						details: {
 							total, offset, limit,
-							commands: page.map(c => ({
+							commands: page.slice(0, shown).map(c => ({
 								invocationName: c.name,
 								source: c.sourceInfo.source,
 								path: c.sourceInfo.path,

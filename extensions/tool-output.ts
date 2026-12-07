@@ -36,6 +36,17 @@ export function styleToolOutput(text: string, truncated: boolean, theme: Theme):
 		+ theme.fg("toolOutput", text.slice(noticeEnd));
 }
 
+/**
+ * How many of `records`, from the first, fit Pi's output limits as `render` shows them, at least one, so that the next
+ * page starts after the last one shown and none is cut in the middle (pi-domo's `fitRecords`). One past the limits by
+ * itself is still one, which the output contract cuts.
+ */
+export function fitRecords(records: string[], render: (shown: string[]) => string): number {
+	let shown = records.length;
+	while (shown > 1 && truncateHead(render(records.slice(0, shown)), { maxBytes: DEFAULT_MAX_BYTES, maxLines: DEFAULT_MAX_LINES }).truncated) shown--;
+	return shown;
+}
+
 interface OutputContractOptions {
 	tempPrefix?: string;
 }

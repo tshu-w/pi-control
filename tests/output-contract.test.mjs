@@ -649,3 +649,34 @@ test("tree search reads custom messages' text blocks and leaves out system messa
 	assert.match(result.content[0].text, /\[entry003\] .* custom_message: \[note\] a needle as a string\n\[entry002\] .* custom_message: \[agent-result\] Found the needle/);
 	assert.doesNotMatch(result.content[0].text, /entry001/);
 });
+
+test("a page keeps whole records, and the next page starts after the last one shown", async () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-control-fit-"));
+	const directory = path.join(root, "sessions", "--work--");
+	fs.mkdirSync(directory, { recursive: true });
+	const previous = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = root;
+	try {
+		const names = ["a".repeat(1024), "b".repeat(60_000), "c"];
+		for (const [index, name] of names.entries()) {
+			const file = path.join(directory, `${index}.jsonl`);
+			fs.writeFileSync(file, [{ type: "session", id: `session-${index}`, cwd: "/work" }, { type: "session_info", name }, { type: "message", message: { role: "user", content: "hello" } }].map(JSON.stringify).join("\n"));
+			fs.utimesSync(file, 10 - index, 10 - index);
+		}
+		const tool = register(registerSessionsRouter);
+		const search = (offset) => tool.execute("search", { action: "search", limit: 3, offset }, undefined, undefined, { cwd: "/work" });
+		const first = await search(0);
+		assert.deepEqual(first.details.results.map((item) => item.sessionId), ["session-0"]);
+		assert.match(first.content[0].text, /^sessions \(1 returned\)\n[\s\S]*sessionFile: .*0\.jsonl[\s\S]*\n\n\[2 more results\. Use offset=1 to continue\.\]$/);
+		// A record past the limits by itself is the page, cut with its full output saved, and the page after it follows.
+		const second = await search(1);
+		assert.deepEqual(second.details.results.map((item) => item.sessionId), ["session-1"]);
+		assert.equal(fs.readFileSync(second.details.fullOutputPath, "utf8").includes(path.join(directory, "1.jsonl")), true);
+		assert.match(second.content[0].text, /\[1 more results\. Use offset=2 to continue\.\]$/);
+		assert.deepEqual((await search(2)).details.results.map((item) => item.sessionId), ["session-2"]);
+	} finally {
+		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = previous;
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});

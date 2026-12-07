@@ -7,7 +7,7 @@ import { scheduleAction } from "./command-actions.js";
 import { registerCompaction, scheduleCompaction } from "./compaction.js";
 import { buildGroupedOverview, renderGroupedOverview } from "./grouped.js";
 import { formatExpandHint, renderCollapsed, renderToolCall } from "./render-call.js";
-import { isOutputTruncated, splitTruncationFooter, styleToolOutput, withToolOutputContract } from "./tool-output.js";
+import { fitRecords, isOutputTruncated, splitTruncationFooter, styleToolOutput, withToolOutputContract } from "./tool-output.js";
 
 const SETTINGS_TYPES = new Set(["label", "custom", "custom_message", "model_change", "thinking_level_change", "session_info"]);
 
@@ -193,16 +193,17 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 						const label = ctx.sessionManager.getLabel(e.id);
 						return label ? `${preview}  @${label}` : preview;
 					});
-					const header = `branch entries newest-first (${page.length}/${total}, offset ${offset})`;
-					const remaining = total - offset - page.length;
+					const render = (some: string[]) => [`branch entries newest-first (${some.length}/${total}, offset ${offset})`, ...some].join("\n");
+					const shown = fitRecords(lines, render);
+					const remaining = total - offset - shown;
 					const continuation = remaining > 0
-						? `\n\n[${remaining} older ${remaining === 1 ? "entry" : "entries"}. Use offset=${offset + page.length} to continue.]`
+						? `\n\n[${remaining} older ${remaining === 1 ? "entry" : "entries"}. Use offset=${offset + shown} to continue.]`
 						: "";
-					const body = [header, ...lines].join("\n") + continuation;
+					const body = render(lines.slice(0, shown)) + continuation;
 
 					return {
 						content: [{ type: "text", text: body }],
-						details: { total, shown: page.length, offset },
+						details: { total, shown, offset },
 					};
 				}
 
@@ -260,13 +261,15 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 					}
 
 					const lines = page.map(m => m.onBranch ? m.preview : `${m.preview}  [off-branch]`);
-					const remaining = total - offset - page.length;
+					const render = (some: string[]) => `matches for "${params.keyword}" (${some.length})\n${some.join("\n")}`;
+					const shown = fitRecords(lines, render);
+					const remaining = total - offset - shown;
 					const continuation = remaining > 0
-						? `\n\n[${remaining} more results. Use offset=${offset + page.length} to continue.]`
+						? `\n\n[${remaining} more results. Use offset=${offset + shown} to continue.]`
 						: "";
 					return {
-						content: [{ type: "text", text: `matches for "${params.keyword}" (${page.length})\n${lines.join("\n")}${continuation}` }],
-						details: { matches: page.length, total, offset, limit },
+						content: [{ type: "text", text: `${render(lines.slice(0, shown))}${continuation}` }],
+						details: { matches: shown, total, offset, limit },
 					};
 				}
 
@@ -295,16 +298,18 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 					const lines = page.map(l =>
 						`- "${l.label}" → ${l.preview}${l.onBranch ? "" : "  [off-branch]"}`
 					);
-					const remaining = labeled.length - offset - page.length;
+					const render = (some: string[]) => `labels (${some.length}/${labeled.length}, offset ${offset})\n${some.join("\n")}`;
+					const shown = fitRecords(lines, render);
+					const remaining = labeled.length - offset - shown;
 					const continuation = remaining > 0
-						? `\n\n[${remaining} more labels. Use offset=${offset + page.length} to continue.]`
+						? `\n\n[${remaining} more labels. Use offset=${offset + shown} to continue.]`
 						: "";
 					return {
-						content: [{ type: "text", text: `labels (${page.length}/${labeled.length}, offset ${offset})\n${lines.join("\n")}${continuation}` }],
+						content: [{ type: "text", text: `${render(lines.slice(0, shown))}${continuation}` }],
 						details: {
-							labels: page.map(({ id, label, onBranch }) => ({ id, label, onBranch })),
+							labels: page.slice(0, shown).map(({ id, label, onBranch }) => ({ id, label, onBranch })),
 							total: labeled.length,
-							shown: page.length,
+							shown,
 							offset,
 							limit,
 						},
