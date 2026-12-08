@@ -185,3 +185,31 @@ test("command notifications and rendered output are bounded", async () => {
 	assert.ok(notifications.every((line) => line.includes("x".repeat(10_000))), "captured command output must be preserved before spill");
 	rmSync(dirname(result.details.fullOutputPath), { recursive: true, force: true });
 });
+
+test("commands run in order with the other calls of a message, and a command knows its tool call", async () => {
+	let seen;
+	const command = {
+		invocationName: "where",
+		name: "where",
+		sourceInfo: { path: "/tmp/where.ts", source: "local", scope: "user" },
+		handler: async (_args, ctx) => { seen = ctx.toolCallId; },
+	};
+	const { tool, ctx } = setup(command);
+	assert.equal(tool.executionMode, "sequential");
+	await tool.execute("call-7", { action: "run", name: "where" }, undefined, undefined, ctx);
+	assert.equal(seen, "call-7");
+});
+
+test("without a UI, a command's notices are still its result, and an error notice fails it", async () => {
+	const command = {
+		invocationName: "guarded",
+		name: "guarded",
+		sourceInfo: { path: "/tmp/guarded.ts", source: "local", scope: "user" },
+		handler: async (args, ctx) => {
+			ctx.ui.notify(args === "bad" ? "It failed." : "It worked.", args === "bad" ? "error" : "info");
+		},
+	};
+	const { tool, ctx } = setup(command, { hasUI: false });
+	assert.equal((await tool.execute("ok", { action: "run", name: "guarded", args: "good" }, undefined, undefined, ctx)).content[0].text, "It worked.");
+	await assert.rejects(tool.execute("bad", { action: "run", name: "guarded", args: "bad" }, undefined, undefined, ctx), { message: "/guarded bad failed.\n[error] It failed." });
+});

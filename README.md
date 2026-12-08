@@ -29,6 +29,8 @@ pi-control's tools use `/pi-control-internal`, so it appears in the command list
 
 `commands(action='run')` relies on a private Pi API. If Pi changes it, run the slash command yourself.
 
+A command run this way runs in order with the other tool calls of the same message, sees its tool call as `ctx.toolCallId`, and its notices are the result, without a UI too; an error notice fails the call.
+
 ## Testing
 
 ```bash

@@ -1,7 +1,7 @@
 /**
  * Commands router: list extension slash commands and run them as tool calls.
  * Session-changing ctx methods are deferred to agent_settled, and ui.notify
- * output is returned as the tool result.
+ * output is returned as the tool result, an error as the tool's error.
  */
 
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -46,7 +46,7 @@ interface MediatedContext {
 	getTransitionRequest(): DeferredTransitionRequested | null;
 }
 
-function mediateCtx(ctx: ExtensionCommandContext, capture: Capture): MediatedContext {
+function mediateCtx(ctx: ExtensionCommandContext, capture: Capture, toolCallId: string): MediatedContext {
 	const hasUI: boolean = !!ctx?.hasUI;
 	let rawOpToken: symbol | null = null;
 	let transitionRequest: DeferredTransitionRequested | null = null;
@@ -94,6 +94,8 @@ function mediateCtx(ctx: ExtensionCommandContext, capture: Capture): MediatedCon
 		Object.defineProperty(mediated, name, { value, writable: true, configurable: true, enumerable: true });
 	};
 	override("ui", mediatedUI);
+	// The tool call the command runs as part of, so that it can tell it runs within a turn at the model's request.
+	override("toolCallId" as keyof ExtensionCommandContext, toolCallId as never);
 	override("newSession", (opts) => scheduleTransition("newSession", (c) => c.newSession(opts)));
 	override("fork", (entryId, opts) => scheduleTransition("fork", (c) => c.fork(entryId, opts)));
 	override("switchSession", (sessionPath, opts) => scheduleTransition("switchSession", (c) => c.switchSession(sessionPath, opts)));
@@ -120,6 +122,9 @@ export function registerCommandsRouter(pi: ExtensionAPI) {
 	pi.registerTool(withToolOutputContract({
 		name: "commands",
 		constrainedSampling: { type: "json_schema", strict: "prefer" },
+		// A command can change the session, as pi-exec's /env moves its tools: the calls of the same message run in order,
+		// those before it ending first and those after it starting after it.
+		executionMode: "sequential",
 		label: "Commands",
 		description: "List and run registered extension slash commands.",
 		promptSnippet: "List and run registered extension slash commands",
@@ -179,7 +184,7 @@ export function registerCommandsRouter(pi: ExtensionAPI) {
 
 			return new Text(styleToolOutput(text, truncated, theme), 0, 0);
 		},
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		async execute(toolCallId, params, _signal, _onUpdate, ctx) {
 			switch (params.action) {
 				case "list": {
 					const all = pi.getCommands().filter((c) => c.source === "extension");
@@ -249,8 +254,9 @@ export function registerCommandsRouter(pi: ExtensionAPI) {
 					const capture: Capture = { notifications: [] };
 
 					let mediated: MediatedContext | null = null;
+					let reported: Error | undefined;
 					try {
-						mediated = mediateCtx(realCtx, capture);
+						mediated = mediateCtx(realCtx, capture, toolCallId);
 						await cmd.handler(args, mediated.ctx);
 						const swallowedTransition = mediated.getTransitionRequest();
 						if (swallowedTransition) {
@@ -260,11 +266,17 @@ export function registerCommandsRouter(pi: ExtensionAPI) {
 							}
 							throw swallowedTransition;
 						}
+						// A command that reports an error fails, whatever it returns.
+						if (capture.notifications.some((notification) => notification.level === "error")) {
+							reported = new Error([`${invocation} failed.`, ...formatNotifications(capture)].join("\n"));
+							throw reported;
+						}
 						return {
 							content: [{ type: "text", text: formatNotifications(capture).join("\n") || `${invocation} completed.` }],
 							details: { status: "completed" },
 						};
 					} catch (e) {
+						if (e === reported) throw e;
 						if (e instanceof DeferredTransitionRequested) {
 							if (e.schedulingError) {
 								throwCommandError(`${invocation} requested a ${e.label}, but ${e.schedulingError}. Try again after it takes effect.`, capture, e);
