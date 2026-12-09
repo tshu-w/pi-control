@@ -35,13 +35,13 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 			summarize: Type.Optional(Type.Boolean({ description: "Summarize the abandoned branch for navigate (default: false)." })),
 			customInstructions: Type.Optional(Type.String({ description: "Summarization instructions for navigate or compact." })),
 			keyword: Type.Optional(Type.String({ description: "Case-insensitive keyword for search across the entire Session tree. Required for search." })),
-			scope: Type.Optional(stringEnum(["branch", "all"] as const, { description: "Scope for list (default: branch). branch shows current-branch entries; all shows a Session-wide branch overview." })),
+			scope: Type.Optional(stringEnum(["branch", "tree"] as const, { description: "Scope for list (default: branch). branch shows current-branch entries; tree shows an overview of the current Session's whole tree." })),
 			filter: Type.Optional(stringEnum(["default", "user-only", "no-tools", "labeled-only", "all"] as const, {
 				description: "Entry filter for list with scope=branch (default: default). default hides settings entries; user-only shows user messages; no-tools hides settings entries and tool results; labeled-only shows labeled entries; all shows everything.",
 			})),
 			types: Type.Optional(Type.Array(Type.String(), { description: "Entry types for list with scope=branch, such as message or compaction. Overrides filter." })),
 			limit: Type.Optional(Type.Integer({ description: "Maximum results (default: 20 for list or labels, 10 for search; max: 200 for list or labels, 100 for search).", minimum: 1, maximum: 200 })),
-			offset: Type.Optional(Type.Integer({ description: "Number of items to skip for list, search, or labels (default: 0). list with scope=branch starts at the newest entry; scope=all paginates fork points after the current-branch summary.", minimum: 0 })),
+			offset: Type.Optional(Type.Integer({ description: "Number of items to skip for list, search, or labels (default: 0). list with scope=branch starts at the newest entry; scope=tree paginates fork points after the current-branch summary.", minimum: 0 })),
 		}),
 		renderCall(args, theme, context) {
 			return renderToolCall("tree", args, theme, !context.isPartial);
@@ -52,7 +52,7 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 			const truncated = isOutputTruncated(result.details);
 			if (context.isError) return new Text(theme.fg("error", text), 0, 0);
 			if (expanded) return new Text(styleToolOutput(text, truncated, theme), 0, 0);
-			if (context.args.action === "list" && context.args.scope === "all") {
+			if (context.args.action === "list" && context.args.scope === "tree") {
 				if (details?.shown === undefined || details.shown <= 5) {
 					return new Text(styleToolOutput(text, truncated, theme), 0, 0);
 				}
@@ -123,7 +123,7 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 					const limit = clampLimit(params.limit, 20, 200);
 					const offset = Math.max(0, Math.trunc(params.offset ?? 0));
 
-					if (scope === "all") {
+					if (scope === "tree") {
 						if (params.filter !== undefined || (params.types && params.types.length > 0)) {
 							throw new Error("`filter` and `types` are only supported with scope=\"branch\".");
 						}
@@ -135,14 +135,14 @@ export function registerTreeRouter(pi: ExtensionAPI) {
 						if (!overview) {
 							return {
 								content: [{ type: "text", text: "No entries in session." }],
-								details: { scope: "all", total: 0, shown: 0, offset, limit, hasMore: false, totalSideBranches: 0 },
+								details: { scope: "tree", total: 0, shown: 0, offset, limit, hasMore: false, totalSideBranches: 0 },
 							};
 						}
 
 						return {
 							content: [{ type: "text", text: renderGroupedOverview(overview).join("\n") }],
 							details: {
-								scope: "all",
+								scope: "tree",
 								tipEntryId: overview.currentBranch.tipEntry.id,
 								total: overview.totalForkPoints,
 								shown: overview.shownForkPoints,

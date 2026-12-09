@@ -47,7 +47,7 @@ test("consult uses the session provider, preserving prompt, reasoning, cancellat
 	}]);
 	const { tool } = register();
 	const result = await tool.execute("consult", {
-		action: "consult", provider: model.provider, modelId: model.id, prompt: "review",
+		action: "consult", model: `${model.provider}/${model.id}`, prompt: "review",
 		thinkingLevel: "high",
 	}, controller.signal, undefined, ctx);
 	assert.match(result.content[0].text, /Reviewed\./);
@@ -73,7 +73,7 @@ test("consult resolves configured authentication for an extension stream", async
 	});
 	faux.setResponses([fauxAssistantMessage("Authenticated review.")]);
 	const { tool } = register();
-	const result = await tool.execute("configured", { action: "consult", provider: "configured-consult", modelId: "reviewer", prompt: "review" }, undefined, undefined, ctx);
+	const result = await tool.execute("configured", { action: "consult", model: "configured-consult/reviewer", prompt: "review" }, undefined, undefined, ctx);
 	assert.match(result.content[0].text, /Authenticated review\./);
 	assert.equal(faux.state.callCount, 1);
 });
@@ -87,10 +87,10 @@ test("consult rejects aborted and failed model responses", async () => {
 		fauxAssistantMessage("", { stopReason: "error", errorMessage: "Upstream failed" }),
 	]);
 	const { tool, handlers } = register();
-	const params = { action: "consult", provider: model.provider, modelId: model.id, prompt: "review" };
+	const params = { action: "consult", model: `${model.provider}/${model.id}`, prompt: "review" };
 	const toolResult = handlers.get("tool_result");
 
-	await assert.rejects(tool.execute("aborted", params, undefined, undefined, ctx), /Consultation aborted/);
+	await assert.rejects(tool.execute("aborted", params, undefined, undefined, ctx), /Consultation cancelled/);
 	const abortedPatch = toolResult({ toolName: "models", toolCallId: "aborted" });
 	assert.ok(abortedPatch.usage.totalTokens > 0, "aborted consultations retain nested model usage");
 
@@ -139,7 +139,7 @@ test("successful consult retains usage once on temporary-directory and file-writ
 		} };
 		const { tool, handlers } = register();
 		await assert.rejects(tool.execute(operation, {
-			action: "consult", provider: "test", modelId: "reviewer", prompt: "review",
+			action: "consult", model: "test/reviewer", prompt: "review",
 		}, undefined, undefined, ctx), error => error === failure);
 		assert.equal(requests, 1, "saving failures must not rerun paid consultations");
 		const toolResult = handlers.get("tool_result");
@@ -156,7 +156,7 @@ test("successful consult usage is not patched twice or retained after the result
 	faux.setResponses([fauxAssistantMessage("Reviewed.")]);
 	const { tool, handlers } = register();
 	const result = await tool.execute("success", {
-		action: "consult", provider: faux.getModel().provider, modelId: faux.getModel().id, prompt: "review",
+		action: "consult", model: `${faux.getModel().provider}/${faux.getModel().id}`, prompt: "review",
 	}, undefined, undefined, ctx);
 	assert.ok(result.usage.totalTokens > 0);
 	const toolResult = handlers.get("tool_result");
@@ -174,7 +174,7 @@ test("switch accepts valid authentication without an API key and remains deferre
 	assert.equal(auth.apiKey, undefined);
 	const switched = [];
 	const { tool, settle } = register({ setModel: async (value) => { switched.push(value); return true; } });
-	const result = await tool.execute("switch", { action: "switch", provider: model.provider, modelId: model.id }, undefined, undefined, ctx);
+	const result = await tool.execute("switch", { action: "switch", model: `${model.provider}/${model.id}` }, undefined, undefined, ctx);
 	assert.equal(result.details.scheduled, true);
 	assert.deepEqual(switched, []);
 	assert.equal(hasPending(ctx), true);
@@ -183,7 +183,7 @@ test("switch accepts valid authentication without an API key and remains deferre
 	assert.equal(hasPending(ctx), false);
 });
 
-test("explicit provider resolves slash-containing IDs before prefixes without hiding mismatches", async () => {
+test("a provider prefix selects the provider, also for model IDs that contain a slash", async () => {
 	const anthropic = fauxProvider({ provider: "anthropic", models: [{ id: "claude" }, { id: "shared" }] });
 	const openrouter = fauxProvider({ provider: "openrouter", models: [{ id: "anthropic/claude" }, { id: "shared" }] });
 	const ctx = await modelContext(anthropic);
@@ -191,31 +191,27 @@ test("explicit provider resolves slash-containing IDs before prefixes without hi
 	ctx.modelRegistry.getAvailable = () => [...anthropic.models, ...openrouter.models];
 	const switched = [];
 	const { tool, settle } = register({ setModel: async (model) => { switched.push(model); return true; } });
-	for (const modelId of ["anthropic/claude", "openrouter/anthropic/claude"]) {
+	for (const model of ["openrouter/anthropic/claude", "OpenRouter/anthropic/claude"]) {
 		openrouter.setResponses([fauxAssistantMessage("OpenRouter review.")]);
-		const consult = await tool.execute(`consult-${modelId}`, {
-			action: "consult", provider: "OpenRouter", modelId, prompt: "review",
-		}, undefined, undefined, ctx);
+		const consult = await tool.execute(`consult-${model}`, { action: "consult", model, prompt: "review" }, undefined, undefined, ctx);
 		assert.equal(consult.details.provider, "openrouter");
 		assert.equal(consult.details.modelId, "anthropic/claude");
 		assert.match(consult.content[0].text, /OpenRouter review/);
-		const scheduled = await tool.execute(`switch-${modelId}`, {
-			action: "switch", provider: "OpenRouter", modelId,
-		}, undefined, undefined, ctx);
+		const scheduled = await tool.execute(`switch-${model}`, { action: "switch", model }, undefined, undefined, ctx);
 		assert.equal(scheduled.details.modelId, "anthropic/claude");
 		await settle(ctx);
 	}
-	assert.equal(anthropic.state.callCount, 0);
+	anthropic.setResponses([fauxAssistantMessage("Anthropic review.")]);
+	const direct = await tool.execute("consult-anthropic", { action: "consult", model: "anthropic/claude", prompt: "review" }, undefined, undefined, ctx);
+	assert.equal(direct.details.provider, "anthropic");
+	assert.equal(anthropic.state.callCount, 1);
 	assert.equal(openrouter.state.callCount, 2);
 	assert.deepEqual(switched.map(model => [model.provider, model.id]), [
 		["openrouter", "anthropic/claude"], ["openrouter", "anthropic/claude"],
 	]);
 	for (const action of ["consult", "switch"]) {
-		await assert.rejects(tool.execute("mismatch", {
-			action, provider: "openrouter", modelId: "anthropic/shared", prompt: "review",
-		}, undefined, undefined, ctx), /Provider mismatch/);
 		await assert.rejects(tool.execute("ambiguous", {
-			action, modelId: "shared", prompt: "review",
+			action, model: "shared", prompt: "review",
 		}, undefined, undefined, ctx), /Ambiguous.*anthropic\/shared.*openrouter\/shared/);
 	}
 	assert.equal(hasPending(ctx), false);

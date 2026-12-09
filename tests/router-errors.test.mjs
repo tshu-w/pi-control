@@ -42,22 +42,20 @@ test("models reject invalid requests and unresolved targets before scheduling or
 	} };
 	const execute = register(registerModelsRouter);
 	for (const [params, pattern] of [
-		[{ action: "switch" }, /modelId.*required/],
-		[{ action: "consult", modelId: "shared" }, /prompt.*required/],
-		[{ action: "consult", prompt: "review" }, /modelId.*required/],
-		[{ action: "switch", modelId: "missing" }, /Model not found/],
-		[{ action: "consult", modelId: "missing", prompt: "review" }, /Model not found/],
-		[{ action: "switch", modelId: "one/shared", provider: "two" }, /Provider mismatch/],
-		[{ action: "consult", modelId: "one/shared", provider: "two", prompt: "review" }, /Provider mismatch/],
-		[{ action: "switch", modelId: "shared" }, /Ambiguous.*one\/shared.*two\/shared/],
-		[{ action: "consult", modelId: "shared", prompt: "review" }, /Ambiguous.*one\/shared.*two\/shared/],
+		[{ action: "switch" }, /model.*required/],
+		[{ action: "consult", model: "shared" }, /prompt.*required/],
+		[{ action: "consult", prompt: "review" }, /model.*required/],
+		[{ action: "switch", model: "missing" }, /Model not found/],
+		[{ action: "consult", model: "missing", prompt: "review" }, /Model not found/],
+		[{ action: "switch", model: "shared" }, /Ambiguous.*one\/shared.*two\/shared/],
+		[{ action: "consult", model: "shared", prompt: "review" }, /Ambiguous.*one\/shared.*two\/shared/],
 	]) {
 		await assert.rejects(execute(params, ctx), pattern);
 	}
 	ctx.scopedModels = models.map((model) => ({ model }));
-	await assert.rejects(execute({ action: "switch", modelId: "shared" }, ctx), /Ambiguous.*scoped.*one\/shared.*two\/shared/);
+	await assert.rejects(execute({ action: "switch", model: "shared" }, ctx), /Ambiguous.*scoped.*one\/shared.*two\/shared/);
 	assert.equal(authCalls, 0);
-	await assert.rejects(execute({ action: "switch", modelId: "one/shared" }, ctx), /No API key/);
+	await assert.rejects(execute({ action: "switch", model: "one/shared" }, ctx), /No API key/);
 	assert.equal(authCalls, 1);
 	assert.equal(consultCalls, 0);
 	assert.equal(hasPending(ctx), false);
@@ -70,8 +68,8 @@ test("tree rejects invalid parameters, targets and label collisions without muta
 	const execute = register(registerTreeRouter, { setLabel: (...args) => mutations.push(args) });
 	const ctx = treeContext();
 	for (const [params, pattern] of [
-		[{ action: "list", scope: "all", filter: "all" }, /only supported with scope/],
-		[{ action: "list", scope: "all", types: ["message"] }, /only supported with scope/],
+		[{ action: "list", scope: "tree", filter: "all" }, /only supported with scope/],
+		[{ action: "list", scope: "tree", types: ["message"] }, /only supported with scope/],
 		[{ action: "search" }, /keyword.*required/],
 		[{ action: "set_label" }, /entryId.*required/],
 		[{ action: "set_label", entryId: "missing" }, /Entry not found/],
@@ -118,6 +116,6 @@ test("transition rejection preserves the previously scheduled operation", async 
 		find: () => ({ provider: "one", id: "model" }),
 		getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "test" }),
 	};
-	await assert.rejects(models({ action: "switch", modelId: "one/model" }, ctx), /Cannot schedule the model switch: a reload is already scheduled/);
+	await assert.rejects(models({ action: "switch", model: "one/model" }, ctx), /Cannot schedule the model switch: a reload is already scheduled/);
 	assert.equal(hasPending(ctx), true);
 });

@@ -18,7 +18,7 @@ registerCommandsRouter(pi);
 const cases = [
 	["sessions", { action: "search", keyword: "renderer", limit: 10, scope: "all" }, '<b>sessions</b>(action="search", keyword="renderer", limit=10, scope="all")'],
 	["tree", { action: "list", scope: "branch", types: ["message", "compaction"] }, '<b>tree</b>(action="list", scope="branch", types=["message","compaction"])'],
-	["models", { action: "consult", modelId: "gpt-5.5", thinkingLevel: "high", prompt: "review" }, '<b>models</b>(action="consult", modelId="gpt-5.5", thinkingLevel="high", prompt="review")'],
+	["models", { action: "consult", model: "gpt-5.5", thinkingLevel: "high", prompt: "review" }, '<b>models</b>(action="consult", model="gpt-5.5", thinkingLevel="high", prompt="review")'],
 	["commands", { action: "run", name: "ssh", args: "off" }, '<b>commands</b>(action="run", name="ssh", args="off")'],
 ];
 
@@ -52,7 +52,7 @@ test("collapsed results hide the tail and keep footers; expanded results stay co
 		["models", { action: "list", scope: "all" }, `all available models:\n${items((i) => `- provider/model-${i} context=128000 reasoning=false`).join("\n")}\n\n${notice}`, {}, "model-50", notice],
 		["models", { action: "consult" }, `response from provider/model ↑1 ↓1\n\n${items((i) => `response line ${i}`).join("\n")}\n\n${notice}`, {}, "response line 50", notice],
 		["tree", { action: "list", scope: "branch" }, `branch entries newest-first (${n}/80, offset 0)\n${items((i) => `[entry-${i}] user: preview ${i}`).join("\n")}\n\n[30 older entries. Use offset=${n} to continue.]`, { shown: n }, "entry-50", "[30 older entries. Use offset=50 to continue.]"],
-		["tree", { action: "list", scope: "all" }, `current branch (120 entries, tip [tip] user)\n${forkGroups.join("\n")}\n[12 more fork points. Use offset=${n} to continue.]`, { shown: n }, "branch-50", "[12 more fork points. Use offset=50 to continue.]"],
+		["tree", { action: "list", scope: "tree" }, `current branch (120 entries, tip [tip] user)\n${forkGroups.join("\n")}\n[12 more fork points. Use offset=${n} to continue.]`, { shown: n }, "branch-50", "[12 more fork points. Use offset=50 to continue.]"],
 		["sessions", { action: "search" }, `sessions (${n} returned)\n\n${items((i) => `- name="session ${i}"\n  sessionFile: "/sessions/${i}.jsonl"`).join("\n\n")}\n\n[2 more results. Use offset=${n} to continue.]\n\n${notice}`, {}, 'name="session 50"', notice],
 	];
 	for (const [name, args, content, details, lastItem, footer] of cases) {

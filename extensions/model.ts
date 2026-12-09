@@ -17,55 +17,35 @@ function scopedModels(ctx: ExtensionContext, available: Model<Api>[]): Model<Api
 
 type ResolveModelResult = { ok: true; model: Model<Api> } | { ok: false; error?: string };
 
-async function resolveModel(
-	ctx: ExtensionContext,
-	provider: string | undefined,
-	modelId: string,
-): Promise<ResolveModelResult> {
+// `model` is provider/modelId, or a model ID that identifies one model.
+async function resolveModel(ctx: ExtensionContext, model: string): Promise<ResolveModelResult> {
 	const available = await ctx.modelRegistry.getAvailable();
 	const providerMap = new Map<string, string>();
 	for (const m of available) providerMap.set(m.provider.toLowerCase(), m.provider);
 
-	let resolvedProvider = provider ? (providerMap.get(provider.toLowerCase()) ?? provider) : undefined;
-	let resolvedModelId = modelId;
-
-	if (resolvedProvider) {
-		const exact = ctx.modelRegistry.find(resolvedProvider, modelId);
-		if (exact) return { ok: true, model: exact };
-	}
-
-	const slashIndex = modelId.indexOf("/");
+	// A known provider before the first slash selects it; the registry may also know one without available models.
+	const slashIndex = model.indexOf("/");
 	if (slashIndex !== -1) {
-		const maybeProvider = modelId.substring(0, slashIndex);
-		const rest = modelId.substring(slashIndex + 1);
-		const canonical = providerMap.get(maybeProvider.toLowerCase());
-		if (canonical) {
-			if (resolvedProvider && resolvedProvider !== canonical) {
-				return { ok: false, error: `Provider mismatch: provider=${resolvedProvider}, modelId=${modelId}.` };
-			}
-			resolvedProvider = canonical;
-			resolvedModelId = rest;
-		}
+		const prefix = model.substring(0, slashIndex);
+		const provider = providerMap.get(prefix.toLowerCase());
+		const found = ctx.modelRegistry.find(provider ?? prefix, model.substring(slashIndex + 1));
+		if (found) return { ok: true, model: found };
+		if (provider) return { ok: false };
 	}
 
-	if (resolvedProvider) {
-		const found = ctx.modelRegistry.find(resolvedProvider, resolvedModelId);
-		return found ? { ok: true, model: found } : { ok: false };
-	}
-
-	const findMatches = (models: Model<Api>[]) => models.filter((m) => m.id === resolvedModelId || `${m.provider}/${m.id}` === resolvedModelId);
+	const findMatches = (models: Model<Api>[]) => models.filter((m) => m.id === model || `${m.provider}/${m.id}` === model);
 	if (ctx.scopedModels.length > 0) {
 		const scopedMatches = findMatches(scopedModels(ctx, available));
 		if (scopedMatches.length === 1) return { ok: true, model: scopedMatches[0]! };
 		if (scopedMatches.length > 1) {
-			return { ok: false, error: `Ambiguous modelId "${modelId}" in scoped models. Candidates: ${scopedMatches.map(m => `${m.provider}/${m.id}`).join(", ")}. Use provider/modelId or pass provider.` };
+			return { ok: false, error: `Ambiguous model "${model}" in scoped models. Candidates: ${scopedMatches.map(m => `${m.provider}/${m.id}`).join(", ")}. Use provider/modelId.` };
 		}
 	}
 
 	const matches = findMatches(available);
 	if (matches.length === 1) return { ok: true, model: matches[0]! };
 	if (matches.length > 1) {
-		return { ok: false, error: `Ambiguous modelId "${modelId}". Candidates: ${matches.map(m => `${m.provider}/${m.id}`).join(", ")}. Use provider/modelId or pass provider.` };
+		return { ok: false, error: `Ambiguous model "${model}". Candidates: ${matches.map(m => `${m.provider}/${m.id}`).join(", ")}. Use provider/modelId.` };
 	}
 	return { ok: false };
 }
@@ -96,8 +76,7 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 			action: stringEnum(["list", "switch", "consult"] as const, {
 				description: "Action to perform",
 			}),
-			modelId: Type.Optional(Type.String({ description: "Model ID or provider/modelId for switch or consult. Required for both." })),
-			provider: Type.Optional(Type.String({ description: "Model provider for switch or consult. Optional when modelId includes the provider or identifies a unique model." })),
+			model: Type.Optional(Type.String({ description: "Model for switch or consult as provider/modelId (required for both)." })),
 			thinkingLevel: Type.Optional(stringEnum(THINKING_LEVELS, { description: "Thinking level for switch or consult." })),
 			message: Type.Optional(Type.String({ description: "User message to start the next turn after switch." })),
 			prompt: Type.Optional(Type.String({ description: "Prompt for consult. Required for consult." })),
@@ -212,13 +191,13 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 				}
 
 				case "switch": {
-					if (!params.modelId) {
-						throw new Error("`modelId` is required for switch.");
+					if (!params.model) {
+						throw new Error("`model` is required for switch.");
 					}
 
-					const resolved = await resolveModel(ctx, params.provider, params.modelId);
+					const resolved = await resolveModel(ctx, params.model);
 					if (!resolved.ok) {
-						throw new Error(resolved.error ?? `Model not found: ${params.provider ?? "(auto)"}/${params.modelId}. Use models(action='list') to find valid models.`);
+						throw new Error(resolved.error ?? `Model not found: ${params.model}. Use models(action='list') to find valid models.`);
 					}
 					const model = resolved.model;
 
@@ -247,13 +226,13 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 				}
 
 				case "consult": {
-					if (!params.modelId || !params.prompt) {
-						throw new Error("`modelId` and `prompt` are required for consult.");
+					if (!params.model || !params.prompt) {
+						throw new Error("`model` and `prompt` are required for consult.");
 					}
 
-					const resolved = await resolveModel(ctx, params.provider, params.modelId);
+					const resolved = await resolveModel(ctx, params.model);
 					if (!resolved.ok) {
-						throw new Error(resolved.error ?? `Model not found: ${params.provider ?? "(auto)"}/${params.modelId}`);
+						throw new Error(resolved.error ?? `Model not found: ${params.model}`);
 					}
 					const model = resolved.model;
 
@@ -274,7 +253,7 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 
 					pendingUsage.set(toolCallId, response.usage);
 					if (response.stopReason === "aborted") {
-						throw new Error("Consultation aborted.");
+						throw new Error("Consultation cancelled.");
 					}
 					if (response.stopReason === "error") {
 						throw new Error(response.errorMessage ?? "Consultation failed.");

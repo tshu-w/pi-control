@@ -28,7 +28,7 @@ export function registerSessionsRouter(pi: ExtensionAPI) {
 			linkParent: Type.Optional(Type.Boolean({ description: "Link the current Session as parent when creating a new Session (default: true)." })),
 			name: Type.Optional(Type.String({ description: "Non-empty Session display name. Required for name." })),
 			message: Type.Optional(Type.String({ description: "Non-empty user message. Required for queue_message; optional next-turn instruction for resume, new, or reload." })),
-			deliverAs: Type.Optional(stringEnum(["steer", "followUp"] as const, { description: "Delivery mode for queue_message (default: followUp). followUp waits until the agent finishes; steer delivers after current tool calls, before the next model call." })),
+			deliverAs: Type.Optional(stringEnum(["steer", "followUp"] as const, { description: "Delivery mode for queue_message (default: followUp). followUp waits until the current turn ends; steer delivers after current tool calls, before the next model call." })),
 			keyword: Type.Optional(Type.String({ description: "Case-insensitive keyword for search." })),
 			scope: Type.Optional(stringEnum(["cwd", "all"] as const, { description: "Search scope (default: cwd). cwd searches Sessions in the current working directory; all searches every Session." })),
 			limit: Type.Optional(Type.Integer({ description: "Maximum search results (default: 10, max: 100).", minimum: 1, maximum: 100 })),
