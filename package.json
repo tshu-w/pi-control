@@ -13,7 +13,8 @@
 	"repository": "github:tshu-w/pi-control",
 	"type": "module",
 	"scripts": {
-		"test": "tsc -p tsconfig.json && node tests/run.mjs --test tests/*.test.mjs"
+		"test": "tsc -p tsconfig.json && node tests/run.mjs --test tests/*.test.mjs",
+		"test:min-pi": "node scripts/test-min-pi.mjs"
 	},
 	"pi": {
 		"extensions": [
@@ -21,10 +22,10 @@
 		]
 	},
 	"peerDependencies": {
-		"@earendil-works/pi-agent-core": "*",
-		"@earendil-works/pi-ai": ">=0.86.0",
-		"@earendil-works/pi-coding-agent": ">=0.86.0",
-		"@earendil-works/pi-tui": "*",
+		"@earendil-works/pi-agent-core": ">=1.5.0",
+		"@earendil-works/pi-ai": ">=1.5.0",
+		"@earendil-works/pi-coding-agent": ">=1.5.0",
+		"@earendil-works/pi-tui": ">=1.5.0",
 		"typebox": "*"
 	},
 	"devDependencies": {
