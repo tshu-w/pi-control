@@ -37,7 +37,7 @@ A command run this way runs in order with the other tool calls of the same messa
 npm install && npm test && npm run test:min-pi
 ```
 
-`npm run test:min-pi` runs the tests and the type check again against the lowest Pi that `peerDependencies` allow, in a temporary copy, leaving `node_modules` and the lock file as they are; a change passes when both runs pass.
+`npm run test:min-pi` runs the tests again against the lowest Pi that `peerDependencies` allow, in a temporary copy, leaving `node_modules` and the lock file as they are; the type check runs against the latest Pi only, as Pi loads extensions without one. A change passes when both runs pass.
 
 ## License
 
