@@ -1,29 +1,19 @@
 import * as fs from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { clampLimit, scanSessions, stringEnum } from "./utils.js";
-import { scheduleAction, hasPending } from "./command-actions.js";
-import { formatExpandHint, renderCollapsed, renderToolCall } from "./render-call.js";
-import { fitRecords, isOutputTruncated, isTruncationNotice, styleToolOutput, withToolOutputContract } from "./tool-output.js";
+import { hasPending, scheduleAction, type PendingAction } from "./command-actions.js";
+import { pageBounds, paginatePage, registerRouter, renderRouterResult, textResult } from "./tool-output.js";
+import { scanSessions, stringEnum } from "./utils.js";
 
 export function registerSessionsRouter(pi: ExtensionAPI) {
-	pi.registerTool(withToolOutputContract({
+	registerRouter(pi, {
 		name: "sessions",
-		constrainedSampling: { type: "json_schema", strict: "prefer" },
 		label: "Sessions",
-		description: [
-			"Manage Sessions: inspect state, search, resume, create, rename, queue user messages, or reload extensions and runtime.",
-			"resume and new replace the active Session and its context. resume, new, and reload take effect after the current turn.",
-		].join(" "),
+		description: "Manage Sessions: inspect state, search, resume, create, rename, queue user messages, or reload extensions and runtime. resume and new replace the active Session and its context. resume, new, and reload take effect after the current turn.",
 		promptSnippet: "Manage Sessions",
-		promptGuidelines: [
-			"Use sessions(action='resume') or sessions(action='new') for user-approved Session changes.",
-		],
+		promptGuidelines: ["Use sessions(action='resume') or sessions(action='new') for user-approved Session changes."],
 		parameters: Type.Object({
-			action: stringEnum(["info", "search", "resume", "new", "name", "queue_message", "reload"] as const, {
-				description: "Action to perform",
-			}),
+			action: stringEnum(["info", "search", "resume", "new", "name", "queue_message", "reload"] as const, { description: "Action to perform" }),
 			sessionFile: Type.Optional(Type.String({ description: "Full path to a Session .jsonl file for resume. Required for resume." })),
 			linkParent: Type.Optional(Type.Boolean({ description: "Link the current Session as parent when creating a new Session (default: true)." })),
 			name: Type.Optional(Type.String({ description: "Non-empty Session display name. Required for name." })),
@@ -34,195 +24,101 @@ export function registerSessionsRouter(pi: ExtensionAPI) {
 			limit: Type.Optional(Type.Integer({ description: "Maximum search results (default: 10, max: 100).", minimum: 1, maximum: 100 })),
 			offset: Type.Optional(Type.Integer({ description: "Number of search results to skip (default: 0).", minimum: 0 })),
 		}),
-		renderCall(args, theme, context) {
-			return renderToolCall("sessions", args, theme, !context.isPartial);
-		},
-		renderResult(result, { expanded }, theme, context) {
-			const text = result.content.find((part) => part.type === "text")?.text ?? "";
-			const truncated = isOutputTruncated(result.details);
-			if (context.isError) return new Text(theme.fg("error", text), 0, 0);
-			if (expanded || context.args.action !== "search") {
-				return new Text(styleToolOutput(text, truncated, theme), 0, 0);
-			}
-
+		renderResult: (result, options, theme, context) => renderRouterResult(result, options, theme, context, (text) => {
+			if (context.args.action !== "search") return null;
 			const sections = text.split("\n\n");
-			const records = sections.filter((section) => section.startsWith("- name="));
-			if (records.length <= 5) return new Text(styleToolOutput(text, truncated, theme), 0, 0);
-
-			return renderCollapsed(records.slice(5).join("\n\n"), (hidden) => {
-				const visible = [sections[0]!, ...records.slice(0, 5)]
-					.map((section) => theme.fg("toolOutput", section));
-				visible.push(formatExpandHint(hidden, theme, context));
-				const footerSections = sections.filter((section) =>
-					isTruncationNotice(section) || /^\[\d+ more results\./.test(section),
-				);
-				visible.push(...footerSections.map((section) => styleToolOutput(section, truncated, theme)));
-				return new Text(visible.join("\n\n"), 0, 0);
-			});
-		},
+			return {
+				header: [sections[0]!],
+				items: sections.filter((s) => s.startsWith("- name=")),
+				max: 5,
+				footers: sections.filter((s) => /^\[(?:Showing |Line |\d+ more results\.)/.test(s)),
+				sep: "\n\n",
+			};
+		}),
 		async execute(_id, params, signal, _onUpdate, ctx) {
+			if ((params.action === "resume" || params.action === "new" || params.action === "reload") && params.message !== undefined && !params.message.trim()) {
+				throw new Error("`message` must contain at least one non-whitespace character when provided.");
+			}
+			const schedule = (action: PendingAction, text: string, details: Record<string, unknown>) => scheduleAction(ctx, {
+				action,
+				successText: `${text}${params.message ? " (with follow-up message)" : ""}.`,
+				details: { ...details, messageScheduled: params.message !== undefined },
+			});
 			switch (params.action) {
 				case "info": {
-					const model = ctx.model;
-					const thinkingLevel = pi.getThinkingLevel();
-					const usage = ctx.getContextUsage();
-					const sessionFile = ctx.sessionManager.getSessionFile();
-					const sessionName = ctx.sessionManager.getSessionName();
-					const entries = ctx.sessionManager.getEntries();
-
-					const lines: string[] = [];
-					lines.push(`model: ${model ? `${model.provider}/${model.id}` : "none"}`);
-					lines.push(`thinking: ${thinkingLevel}`);
-					lines.push(`session: ${sessionName || "(unnamed)"}`);
-					lines.push(`file: ${sessionFile || "(ephemeral)"}`);
-					lines.push(`cwd: ${ctx.cwd}`);
-					lines.push(`entries: ${entries.length}`);
-					if (usage && typeof usage.tokens === "number") {
-						lines.push(`context tokens: ${usage.tokens}/${usage.contextWindow}`);
-					}
-
-					return {
-						content: [{ type: "text", text: lines.join("\n") }],
-						details: {
-							model: model ? `${model.provider}/${model.id}` : null,
-							thinkingLevel,
-							sessionName: sessionName || null,
-							sessionFile: sessionFile || null,
-							cwd: ctx.cwd,
-							entries: entries.length,
-							usage,
-						},
-					};
+					const model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null;
+					const thinkingLevel = pi.getThinkingLevel(), usage = ctx.getContextUsage();
+					const sessionFile = ctx.sessionManager.getSessionFile() || null;
+					const sessionName = ctx.sessionManager.getSessionName() || null;
+					const entries = ctx.sessionManager.getEntries().length;
+					const lines = [
+						`model: ${model ?? "none"}`, `thinking: ${thinkingLevel}`, `session: ${sessionName ?? "(unnamed)"}`,
+						`file: ${sessionFile ?? "(ephemeral)"}`, `cwd: ${ctx.cwd}`, `entries: ${entries}`,
+						...(usage && typeof usage.tokens === "number" ? [`context tokens: ${usage.tokens}/${usage.contextWindow}`] : []),
+					];
+					return textResult(lines.join("\n"), { model, thinkingLevel, sessionName, sessionFile, cwd: ctx.cwd, entries, usage });
 				}
 
 				case "search": {
-					const limit = Math.max(1, clampLimit(params.limit, 10, 100));
+					const { limit, offset } = pageBounds(params, 10, 100);
 					const scope = (params.scope ?? "cwd") as "cwd" | "all";
-					const offset = clampLimit(params.offset, 0, Number.MAX_SAFE_INTEGER);
 					const matches = await scanSessions(params.keyword, Infinity, signal, { scope, cwd: ctx.cwd });
 					const total = matches.length;
-					const results = matches.slice(offset, offset + limit);
-
-					if (results.length === 0) {
+					if (offset >= total) {
 						const match = params.keyword ? ` matching ${JSON.stringify(params.keyword)}` : "";
-						return {
-							content: [{ type: "text", text: total > 0
-								? `No sessions at offset ${offset} (total: ${total}, scope: ${scope}).`
-								: `No sessions found${match} (scope: ${scope}).` }],
-							details: { results: [], scope, total, offset, limit },
-						};
+						return textResult(
+							total > 0 ? `No sessions at offset ${offset} (total: ${total}, scope: ${scope}).` : `No sessions found${match} (scope: ${scope}).`,
+							{ results: [], scope, total, offset, limit },
+						);
 					}
-
-					const records = results.map((result) => {
-						let header = `- name=${JSON.stringify(result.name || "(unnamed)")}`;
-						if (result.timestamp) header += ` timestamp=${result.timestamp}`;
-						if (result.cwd) header += ` cwd=${JSON.stringify(result.cwd)}`;
-						const lines = [header, `  sessionFile: ${JSON.stringify(result.file)}`];
-						if (result.matchSnippets && result.matchSnippets.length > 0) {
-							for (const snippet of result.matchSnippets) lines.push(`  match: ${JSON.stringify(snippet)}`);
-						} else if (result.firstMessage) {
-							lines.push(`  preview: ${JSON.stringify(result.firstMessage.slice(0, 150))}`);
-						}
-						return lines.join("\n");
+					const paged = paginatePage(matches, offset, limit, (r) => [
+						`- name=${JSON.stringify(r.name || "(unnamed)")}${r.timestamp ? ` timestamp=${r.timestamp}` : ""}${r.cwd ? ` cwd=${JSON.stringify(r.cwd)}` : ""}`,
+						`  sessionFile: ${JSON.stringify(r.file)}`,
+						...(r.matchSnippets?.length ? r.matchSnippets.map((s) => `  match: ${JSON.stringify(s)}`)
+							: r.firstMessage ? [`  preview: ${JSON.stringify(r.firstMessage.slice(0, 150))}`] : []),
+					].join("\n"), (some) => `sessions (${some.length} returned)\n\n${some.join("\n\n")}`);
+					return textResult(paged.text, {
+						results: paged.items.map(({ file, sessionId, timestamp, name, cwd }) => ({ sessionFile: file, sessionId, timestamp, name, cwd })),
+						scope, total, offset, limit,
 					});
-
-					const render = (some: string[]) => `sessions (${some.length} returned)\n\n${some.join("\n\n")}`;
-					const shown = fitRecords(records, render);
-					const remaining = total - offset - shown;
-					const continuation = remaining > 0
-						? `\n\n[${remaining} more results. Use offset=${offset + shown} to continue.]`
-						: "";
-					return {
-						content: [{ type: "text", text: `${render(records.slice(0, shown))}${continuation}` }],
-						details: {
-							results: results.slice(0, shown).map(({ file, sessionId, timestamp, name, cwd }) => ({ sessionFile: file, sessionId, timestamp, name, cwd })),
-							scope, total, offset, limit,
-						},
-					};
 				}
 
 				case "resume": {
-					if (params.message !== undefined && !params.message.trim()) {
-						throw new Error("`message` must contain at least one non-whitespace character when provided.");
-					}
-					if (!params.sessionFile) {
-						throw new Error("`sessionFile` is required for resume.");
-					}
-					if (!params.sessionFile.endsWith(".jsonl")) {
-						throw new Error(`Session path is not a .jsonl file: ${params.sessionFile}`);
-					}
-					if (!fs.existsSync(params.sessionFile)) {
-						throw new Error(`Session file not found: ${params.sessionFile}`);
-					}
-					if (!fs.statSync(params.sessionFile).isFile()) {
-						throw new Error(`Session path is not a .jsonl file: ${params.sessionFile}`);
-					}
-					return scheduleAction(ctx, {
-						action: { kind: "resume", file: params.sessionFile, message: params.message },
-						successText: `Scheduled session switch to: ${params.sessionFile}${params.message ? " (with follow-up message)" : ""}.`,
-						details: { scheduled: "resume", sessionFile: params.sessionFile, messageScheduled: params.message !== undefined },
-					});
+					const file = params.sessionFile;
+					if (!file) throw new Error("`sessionFile` is required for resume.");
+					if (!file.endsWith(".jsonl")) throw new Error(`Session path is not a .jsonl file: ${file}`);
+					if (!fs.existsSync(file)) throw new Error(`Session file not found: ${file}`);
+					if (!fs.statSync(file).isFile()) throw new Error(`Session path is not a .jsonl file: ${file}`);
+					return schedule({ kind: "resume", file, message: params.message }, `Scheduled session switch to: ${file}`, { scheduled: "resume", sessionFile: file });
 				}
 
 				case "new": {
-					if (params.message !== undefined && !params.message.trim()) {
-						throw new Error("`message` must contain at least one non-whitespace character when provided.");
-					}
-					const currentFile = ctx.sessionManager.getSessionFile();
 					const linkParent = params.linkParent ?? true;
-					const parentSession = linkParent ? currentFile ?? undefined : undefined;
-					return scheduleAction(ctx, {
-						action: { kind: "new", parentSession, message: params.message },
-						successText: `Scheduled new session creation${params.message ? " (with follow-up message)" : ""}.`,
-						details: {
-							scheduled: "new",
-							linkParent,
-							parentSession: parentSession ?? null,
-							messageScheduled: params.message !== undefined,
-						},
-					});
+					const parentSession = linkParent ? ctx.sessionManager.getSessionFile() ?? undefined : undefined;
+					return schedule(
+						{ kind: "new", parentSession, message: params.message },
+						"Scheduled new session creation",
+						{ scheduled: "new", linkParent, parentSession: parentSession ?? null },
+					);
 				}
 
 				case "name": {
-					if (!params.name || !params.name.trim()) {
-						throw new Error("`name` must contain at least one non-whitespace character.");
-					}
+					if (!params.name?.trim()) throw new Error("`name` must contain at least one non-whitespace character.");
 					pi.setSessionName(params.name);
-					return {
-						content: [{ type: "text", text: `Session named: ${JSON.stringify(params.name)}` }],
-						details: { name: params.name },
-					};
+					return textResult(`Session named: ${JSON.stringify(params.name)}`, { name: params.name });
 				}
 
 				case "queue_message": {
-					if (!params.message || !params.message.trim()) {
-						throw new Error("`message` must contain at least one non-whitespace character.");
-					}
-					if (hasPending(ctx)) {
-						throw new Error("A session change is already scheduled; it takes effect after this turn. Pass follow-up text in that call's `message` next time.");
-					}
+					if (!params.message?.trim()) throw new Error("`message` must contain at least one non-whitespace character.");
+					if (hasPending(ctx)) throw new Error("A session change is already scheduled; it takes effect after this turn. Pass follow-up text in that call's `message` next time.");
 					const deliverAs = params.deliverAs ?? "followUp";
-					// Upstream limit: ExtensionAPI.sendUserMessage returns void (core
-					// fire-and-forgets the prompt pipeline), so enqueueing cannot be
-					// awaited or confirmed here. Failures surface as extension errors.
 					pi.sendUserMessage(params.message, { deliverAs });
-					return {
-						content: [{ type: "text", text: `Message submitted as ${deliverAs}.` }],
-						details: { deliverAs },
-					};
+					return textResult(`Message submitted as ${deliverAs}.`, { deliverAs });
 				}
 
-				case "reload": {
-					if (params.message !== undefined && !params.message.trim()) {
-						throw new Error("`message` must contain at least one non-whitespace character when provided.");
-					}
-					return scheduleAction(ctx, {
-						action: { kind: "reload", message: params.message },
-						successText: `Scheduled runtime reload${params.message ? " (with follow-up message)" : ""}.`,
-						details: { scheduled: "reload", messageScheduled: params.message !== undefined },
-					});
-				}
+				case "reload":
+					return schedule({ kind: "reload", message: params.message }, "Scheduled runtime reload", { scheduled: "reload" });
 			}
 		},
-	}));
+	});
 }
