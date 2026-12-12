@@ -1,6 +1,6 @@
 {
 	"name": "pi-control",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"description": "Runtime control extension for pi sessions, tree navigation, models, and slash commands.",
 	"keywords": [
 		"pi-package",
