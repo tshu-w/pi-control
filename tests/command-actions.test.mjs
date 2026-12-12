@@ -57,6 +57,13 @@ function bridge() {
 
 const tokenOf = ([[text]]) => text.split(" ")[1];
 
+async function captureWarns(fn) {
+	const orig = console.warn, warns = [];
+	console.warn = (...args) => warns.push(args.join(" "));
+	try { await fn(); } finally { console.warn = orig; }
+	return warns;
+}
+
 test("scheduled actions end the turn; a second schedule is rejected", async () => {
 	const b = bridge();
 	const result = schedule({ kind: "resume", file: "/tmp/a.jsonl" });
@@ -154,12 +161,7 @@ test("the slot stays occupied while the action runs, and shutdown cleanup keeps 
 	assert.equal(hasPending(owner), false);
 
 	schedule({ kind: "reload" });
-	const origWarn = console.warn;
-	const warns = [];
-	console.warn = (...args) => warns.push(args.join(" "));
-	try {
-		await b.shutdown();
-	} finally { console.warn = origWarn; }
+	const warns = await captureWarns(() => b.shutdown());
 	assert.equal(hasPending(owner), false);
 	assert.equal(warns.length, 1);
 	assert.equal(schedule({ kind: "reload" }).terminate, true);
@@ -176,14 +178,11 @@ test("cancellations and failures are reported", async () => {
 	await b.run(tokenOf(await b.settle()), b.ctx(owner, true));
 	assert.deepEqual(b.notes, [["warning", "New session cancelled"], ["error", "Fork failed: Error: boom"]]);
 
-	const warns = [];
-	const origWarn = console.warn;
-	console.warn = (...args) => warns.push(args.join(" "));
-	try {
+	const warns = await captureWarns(async () => {
 		b.set({ cancelled: true });
 		schedule({ kind: "resume", file: "/tmp/a.jsonl" });
 		await b.run(tokenOf(await b.settle()));
-	} finally { console.warn = origWarn; }
+	});
 	assert.deepEqual(warns, ["[pi-control] Session switch cancelled"], "headless runs report on the console");
 	assert.deepEqual(b.recorded, [], "other actions are not recorded in the session");
 });

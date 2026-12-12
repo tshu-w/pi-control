@@ -1,13 +1,12 @@
 import "./isolated.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createJiti } from "jiti";
-
-const jiti = createJiti(import.meta.url, { interopDefault: true });
-const { registerSessionsRouter } = await jiti.import("../extensions/session.ts");
-const { registerTreeRouter } = await jiti.import("../extensions/tree.ts");
-const { registerModelsRouter } = await jiti.import("../extensions/model.ts");
-const { registerCommandsRouter } = await jiti.import("../extensions/commands.ts");
+import {
+	registerCommandsRouter,
+	registerModelsRouter,
+	registerSessionsRouter,
+	registerTreeRouter,
+} from "./helpers.mjs";
 
 const tools = new Map();
 const pi = { registerTool: (tool) => tools.set(tool.name, tool), on() {} };
@@ -15,6 +14,12 @@ registerSessionsRouter(pi);
 registerTreeRouter(pi);
 registerModelsRouter(pi);
 registerCommandsRouter(pi);
+
+const plainTheme = { bold: (text) => text, fg: (_color, text) => text };
+const trackingTheme = (styles, { bold = (text) => text } = {}) => ({
+	bold,
+	fg: (color, text) => { styles.push([color, text]); return text; },
+});
 
 const cases = [
 	["sessions", { action: "search", keyword: "renderer", limit: 10, scope: "all" }, '<b>sessions</b>(action="search", keyword="renderer", limit=10, scope="all")'],
@@ -26,10 +31,7 @@ const cases = [
 test("router calls render every argument in function-call form", () => {
 	for (const [name, args, expected] of cases) {
 		const styles = [];
-		const theme = {
-			bold: (text) => `<b>${text}</b>`,
-			fg: (color, text) => { styles.push([color, text]); return text; },
-		};
+		const theme = trackingTheme(styles, { bold: (text) => `<b>${text}</b>` });
 		for (const isPartial of [true, false]) {
 			styles.length = 0;
 			const component = tools.get(name).renderCall(args, theme, { expanded: false, isPartial });
@@ -42,7 +44,6 @@ test("router calls render every argument in function-call form", () => {
 });
 
 test("collapsed results hide the tail and keep footers; expanded results stay complete", () => {
-	const theme = { bold: (text) => text, fg: (_color, text) => text };
 	const notice = "[Showing lines 1-20 of 100. Full output: /tmp/output.txt]";
 	const n = 50;
 	const items = (make) => Array.from({ length: n }, (_, index) => make(index + 1));
@@ -61,12 +62,12 @@ test("collapsed results hide the tail and keep footers; expanded results stay co
 		const truncated = content.includes(notice);
 		const result = { content: [{ type: "text", text: content }], details: { ...details, ...(truncated ? { truncation: { truncated: true } } : {}) } };
 		const context = { args, isError: false, keyText: (id) => `<${id}>` };
-		const collapsed = tool.renderResult(result, { expanded: false, isPartial: false }, theme, context)
+		const collapsed = tool.renderResult(result, { expanded: false, isPartial: false }, plainTheme, context)
 			.render(1000).map((line) => line.trimEnd()).join("\n");
 		assert.match(collapsed, /\.\.\. \(\d+ more lines, <app\.tools\.expand> to expand\)/, `${name} ${args.action} collapses with injected keybinding`);
 		assert.equal(collapsed.includes(lastItem), false, `${name} ${args.action} hides the tail`);
 		assert.ok(collapsed.includes(footer), `${name} ${args.action} keeps its footer`);
-		const expanded = tool.renderResult(result, { expanded: true, isPartial: false }, theme, context)
+		const expanded = tool.renderResult(result, { expanded: true, isPartial: false }, plainTheme, context)
 			.render(1000).map((line) => line.trimEnd()).join("\n");
 		assert.equal(expanded, content);
 	}
@@ -74,13 +75,12 @@ test("collapsed results hide the tail and keep footers; expanded results stay co
 
 test("collapse hints count wrapped display lines", () => {
 	const commands = tools.get("commands");
-	const theme = { bold: (text) => text, fg: (_color, text) => text };
 	const long = " 中🙂".repeat(20);
 	const lines = Array.from({ length: 50 }, (_, index) => `notification ${index + 1}${long}`);
 	const component = commands.renderResult(
 		{ content: [{ type: "text", text: lines.join("\n") }], details: {} },
 		{ expanded: false, isPartial: false },
-		theme,
+		plainTheme,
 		{ args: { action: "run" }, isError: false },
 	);
 	const hiddenAt = (width) => Number(component.render(width).join("\n").match(/\.\.\. \((\d+) more lines/)[1]);
@@ -89,10 +89,7 @@ test("collapse hints count wrapped display lines", () => {
 
 test("hard truncation notices use warning while continuation hints stay subdued", () => {
 	const styles = [];
-	const theme = {
-		bold: (text) => text,
-		fg: (color, text) => { styles.push([color, text]); return text; },
-	};
+	const theme = trackingTheme(styles);
 	const notice = "[Showing lines 1-20 of 100. Full output: /tmp/output.txt]";
 	const continuation = "[12 more results. Use offset=5 to continue.]";
 	const suffix = `\nScope: all\n\n${continuation}`;

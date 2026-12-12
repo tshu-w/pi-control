@@ -1,15 +1,23 @@
 import "./isolated.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ExtensionRunner } from "@earendil-works/pi-coding-agent";
 import { readFileSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
-import { createJiti } from "jiti";
+import {
+	assertBounded,
+	bindFakeRunner,
+	registerCommandsRouter,
+	registerRouterTool,
+	scheduleRawOp,
+} from "./helpers.mjs";
 
-const jiti = createJiti(import.meta.url, { interopDefault: true });
-const { patchBindCommandContext, scheduleRawOp } = await jiti.import("../extensions/command-actions.ts");
-const { registerCommandsRouter } = await jiti.import("../extensions/commands.ts");
-const MAX_BYTES = 50 * 1024;
+const cmd = (name, handler, extra = {}) => ({
+	invocationName: name,
+	name,
+	sourceInfo: { path: `/tmp/${name}.ts`, source: "local", scope: "user" },
+	handler,
+	...extra,
+});
 
 function setup(command, { hasUI = true } = {}) {
 	const sessionManager = {};
@@ -22,37 +30,20 @@ function setup(command, { hasUI = true } = {}) {
 			setStatus(key, text) { forwarded.statusUpdates.push({ key, text }); },
 		},
 	};
-	const runner = {
+	bindFakeRunner({
 		sessionManager,
 		getCommand: (name) => name === command.invocationName ? command : undefined,
 		createCommandContext: () => commandContext,
-	};
-	const actions = {
-		switchSession: async () => ({ cancelled: false }),
-		newSession: async () => ({ cancelled: false }),
-		navigateTree: async () => ({ cancelled: false }),
-		fork: async () => ({ cancelled: false }),
-		reload: async () => {},
-		waitForIdle: async () => {},
-	};
-	patchBindCommandContext();
-	ExtensionRunner.prototype.bindCommandContext.call(runner, actions);
-	let tool;
-	registerCommandsRouter({ registerTool(value) { tool = value; } });
+	});
+	const tool = registerRouterTool(registerCommandsRouter);
 	return { tool, ctx: { sessionManager }, forwarded };
 }
 
 test("completed commands return notifications once and preserve status updates", async () => {
-	const command = {
-		invocationName: "ssh",
-		name: "ssh",
-		description: "Switch SSH mode",
-		sourceInfo: { path: "/tmp/ssh.ts", source: "local", scope: "user" },
-		handler: async (_args, ctx) => {
-			ctx.ui.setStatus("ssh", "SSH: macbook-pro:/Users/wangtianshu");
-			ctx.ui.notify("SSH mode enabled: macbook-pro:/Users/wangtianshu (disable: /ssh off)", "info");
-		},
-	};
+	const command = cmd("ssh", async (_args, ctx) => {
+		ctx.ui.setStatus("ssh", "SSH: macbook-pro:/Users/wangtianshu");
+		ctx.ui.notify("SSH mode enabled: macbook-pro:/Users/wangtianshu (disable: /ssh off)", "info");
+	}, { description: "Switch SSH mode" });
 	const { tool, ctx, forwarded } = setup(command);
 	const result = await tool.execute("ssh-on", { action: "run", name: "ssh", args: "macbook-pro:/Users/wangtianshu" }, undefined, undefined, ctx);
 	assert.equal(result.content[0].text, "SSH mode enabled: macbook-pro:/Users/wangtianshu (disable: /ssh off)");
@@ -66,38 +57,23 @@ test("command failures reject while scheduled transitions remain successful", as
 	const failureCases = [
 		{
 			name: "handler failure",
-			command: {
-				invocationName: "broken",
-				name: "broken",
-				sourceInfo: { path: "/tmp/broken.ts", source: "local", scope: "user" },
-				handler: async (_args, ctx) => {
-					ctx.ui.notify("before failure", "warning");
-					throw originalError;
-				},
-			},
+			command: cmd("broken", async (_args, ctx) => {
+				ctx.ui.notify("before failure", "warning");
+				throw originalError;
+			}),
 			pattern: /\/broken failed: boom\n\[warning\] before failure$/,
 		},
 		{
 			name: "interactive UI",
-			command: {
-				invocationName: "prompt",
-				name: "prompt",
-				sourceInfo: { path: "/tmp/prompt.ts", source: "local", scope: "user" },
-				handler: async (_args, ctx) => ctx.ui.input("Value"),
-			},
+			command: cmd("prompt", async (_args, ctx) => ctx.ui.input("Value")),
 			options: { hasUI: false },
 			pattern: /\/prompt needs interactive input, which is unavailable in this mode\. Ask the user to run it\.$/,
 		},
 		{
 			name: "swallowed transition",
-			command: {
-				invocationName: "swallow",
-				name: "swallow",
-				sourceInfo: { path: "/tmp/swallow.ts", source: "local", scope: "user" },
-				handler: async (_args, ctx) => {
-					try { await ctx.reload(); } catch {}
-				},
-			},
+			command: cmd("swallow", async (_args, ctx) => {
+				try { await ctx.reload(); } catch {}
+			}),
 			pattern: /\/swallow failed: the reload it requested was cancelled$/,
 		},
 	];
@@ -110,12 +86,7 @@ test("command failures reject while scheduled transitions remain successful", as
 		);
 	}
 
-	const transition = {
-		invocationName: "reload-now",
-		name: "reload-now",
-		sourceInfo: { path: "/tmp/reload.ts", source: "local", scope: "user" },
-		handler: async (_args, ctx) => ctx.reload(),
-	};
+	const transition = cmd("reload-now", async (_args, ctx) => ctx.reload());
 	const { tool, ctx } = setup(transition);
 	const scheduled = await tool.execute("scheduled", { action: "run", name: "reload-now" }, undefined, undefined, ctx);
 	assert.equal(scheduled.content[0].text, "Scheduled reload requested by /reload-now.");
@@ -125,92 +96,67 @@ test("command failures reject while scheduled transitions remain successful", as
 		scheduledTransition: { op: "reload" },
 	});
 
-	const { tool: busyTool, ctx: busyCtx } = setup(transition);
-	assert.equal(scheduleRawOp(busyCtx, "occupied", async () => {}).ok, true);
-	await assert.rejects(
-		busyTool.execute("busy", { action: "run", name: "reload-now" }, undefined, undefined, busyCtx),
-		/\/reload-now requested a reload, but a occupied is already scheduled\. Try again after it takes effect\.$/,
-	);
-
-	const swallowedBusy = {
-		...transition,
-		invocationName: "swallow-busy",
-		handler: async (_args, ctx) => {
-			try { await ctx.reload(); } catch {}
-		},
-	};
-	const { tool: swallowedBusyTool, ctx: swallowedBusyCtx } = setup(swallowedBusy);
-	assert.equal(scheduleRawOp(swallowedBusyCtx, "occupied", async () => {}).ok, true);
-	await assert.rejects(
-		swallowedBusyTool.execute("swallow-busy", { action: "run", name: "swallow-busy" }, undefined, undefined, swallowedBusyCtx),
-		/\/swallow-busy requested a reload, but a occupied is already scheduled\./,
-	);
+	for (const [label, command, pattern] of [
+		["busy", transition, /\/reload-now requested a reload, but a occupied is already scheduled\. Try again after it takes effect\.$/],
+		["swallow-busy", cmd("swallow-busy", async (_args, ctx) => { try { await ctx.reload(); } catch {} }), /\/swallow-busy requested a reload, but a occupied is already scheduled\./],
+	]) {
+		const { tool: busyTool, ctx: busyCtx } = setup(command);
+		assert.equal(scheduleRawOp(busyCtx, "occupied", async () => {}).ok, true);
+		await assert.rejects(
+			busyTool.execute(label, { action: "run", name: command.invocationName }, undefined, undefined, busyCtx),
+			pattern,
+		);
+	}
 });
 
 test("commands reject unavailable, missing, and unknown command requests", async () => {
-	const command = {
-		invocationName: "known",
-		name: "known",
-		sourceInfo: { path: "/tmp/known.ts", source: "local", scope: "user" },
-		handler: async () => {},
-	};
-	const { tool, ctx } = setup(command);
+	const { tool, ctx } = setup(cmd("known", async () => {}));
 	await assert.rejects(tool.execute("missing", { action: "run" }, undefined, undefined, ctx), /Missing required parameter: name/);
 	await assert.rejects(tool.execute("unknown", { action: "run", name: "missing" }, undefined, undefined, ctx), /No command named "missing"/);
 
-	let unboundTool;
-	registerCommandsRouter({ registerTool(value) { unboundTool = value; } });
+	const unboundTool = registerRouterTool(registerCommandsRouter);
 	await assert.rejects(
 		unboundTool.execute("unavailable", { action: "run", name: "known" }, undefined, undefined, { sessionManager: {} }),
 		/Running commands is unavailable in this Pi runtime/,
 	);
 });
 
-test("command notifications and rendered output are bounded", async () => {
-	const command = {
-		invocationName: "noisy",
-		name: "noisy",
-		description: "Emit many large notifications",
-		sourceInfo: { path: "/tmp/noisy.ts", source: "local", scope: "user" },
-		handler: async (_args, ctx) => {
-			for (let i = 0; i < 500; i++) ctx.ui.notify(`${i}:` + "x".repeat(10_000));
-		},
-	};
+test("command notifications and rendered output are bounded without duplicating captured text in details", async (t) => {
+	const command = cmd("noisy", async (_args, ctx) => {
+		for (let i = 0; i < 500; i++) ctx.ui.notify(`${i}:` + "x".repeat(10_000));
+	}, { description: "Emit many large notifications" });
 	const { tool, ctx } = setup(command);
 	const result = await tool.execute("t1", { action: "run", name: "noisy" }, undefined, undefined, ctx);
-	assert.ok(Buffer.byteLength(result.content[0].text) <= MAX_BYTES);
-	assert.equal(result.details.notifications, undefined, "captured output must not be duplicated in details");
+	t.after(() => rmSync(dirname(result.details.fullOutputPath), { recursive: true, force: true }));
+	assertBounded(result);
+	assert.deepEqual(Object.keys(result.details).sort(), ["fullOutputPath", "status", "truncation"]);
+	assert.equal(result.details.truncation.truncated, true);
 	const fullOutput = readFileSync(result.details.fullOutputPath, "utf8");
 	const notifications = fullOutput.split("\n").filter((line) => /^\d+:x/.test(line));
 	assert.equal(notifications.length, 100);
 	assert.ok(notifications.every((line) => line.includes("x".repeat(10_000))), "captured command output must be preserved before spill");
-	rmSync(dirname(result.details.fullOutputPath), { recursive: true, force: true });
 });
 
 test("commands run in order with the other calls of a message, and a command knows its tool call", async () => {
 	let seen;
-	const command = {
-		invocationName: "where",
-		name: "where",
-		sourceInfo: { path: "/tmp/where.ts", source: "local", scope: "user" },
-		handler: async (_args, ctx) => { seen = ctx.toolCallId; },
-	};
-	const { tool, ctx } = setup(command);
+	const { tool, ctx } = setup(cmd("where", async (_args, ctx) => { seen = ctx.toolCallId; }));
 	assert.equal(tool.executionMode, "sequential");
 	await tool.execute("call-7", { action: "run", name: "where" }, undefined, undefined, ctx);
 	assert.equal(seen, "call-7");
 });
 
-test("without a UI, a command's notices are still its result, and an error notice fails it", async () => {
-	const command = {
-		invocationName: "guarded",
-		name: "guarded",
-		sourceInfo: { path: "/tmp/guarded.ts", source: "local", scope: "user" },
-		handler: async (args, ctx) => {
-			ctx.ui.notify(args === "bad" ? "It failed." : "It worked.", args === "bad" ? "error" : "info");
-		},
-	};
+test("without a UI, a command's notices are still its result, and an error notice fails it", async (t) => {
+	const oversized = "n".repeat(60 * 1024);
+	const command = cmd("guarded", async (args, ctx) => {
+		ctx.ui.notify(args === "bad" ? "It failed." : args === "loud" ? oversized : "It worked.", args === "bad" ? "error" : "info");
+	});
 	const { tool, ctx } = setup(command, { hasUI: false });
 	assert.equal((await tool.execute("ok", { action: "run", name: "guarded", args: "good" }, undefined, undefined, ctx)).content[0].text, "It worked.");
+	const loud = await tool.execute("loud", { action: "run", name: "guarded", args: "loud" }, undefined, undefined, ctx);
+	t.after(() => rmSync(dirname(loud.details.fullOutputPath), { recursive: true, force: true }));
+	assertBounded(loud);
+	assert.deepEqual(Object.keys(loud.details).sort(), ["fullOutputPath", "status", "truncation"]);
+	assert.equal(loud.details.truncation.truncated, true);
+	assert.equal(readFileSync(loud.details.fullOutputPath, "utf8"), oversized);
 	await assert.rejects(tool.execute("bad", { action: "run", name: "guarded", args: "bad" }, undefined, undefined, ctx), { message: "/guarded bad failed.\n[error] It failed." });
 });

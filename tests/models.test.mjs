@@ -5,11 +5,7 @@ import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { fauxAssistantMessage, fauxProvider, InMemoryCredentialStore, getCurrentTools } from "@earendil-works/pi-ai";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { createJiti } from "jiti";
-
-const jiti = createJiti(import.meta.url, { interopDefault: true });
-const { registerModelsRouter } = await jiti.import("../extensions/model.ts");
-const { hasPending, registerBridge } = await jiti.import("../extensions/command-actions.ts");
+import { hasPending, registerBridge, registerModelsRouter } from "./helpers.mjs";
 
 function register(overrides = {}) {
 	let tool;

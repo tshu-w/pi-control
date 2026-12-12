@@ -1,19 +1,18 @@
 import "./isolated.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createJiti } from "jiti";
+import {
+	hasPending,
+	registerModelsRouter,
+	registerRouterTool,
+	registerSessionsRouter,
+	registerTreeRouter,
+} from "./helpers.mjs";
 
-const jiti = createJiti(import.meta.url, { interopDefault: true });
-const { registerModelsRouter } = await jiti.import("../extensions/model.ts");
-const { registerSessionsRouter } = await jiti.import("../extensions/session.ts");
-const { registerTreeRouter } = await jiti.import("../extensions/tree.ts");
-const { hasPending } = await jiti.import("../extensions/command-actions.ts");
-
-function register(router, overrides = {}) {
-	let tool;
-	router({ registerTool(value) { tool = value; }, on() {}, ...overrides });
+const register = (router, overrides) => {
+	const tool = registerRouterTool(router, overrides);
 	return (params, ctx = {}) => tool.execute("test", params, undefined, undefined, ctx);
-}
+};
 
 const entries = [
 	{ id: "entry-1", type: "message", message: { role: "user", content: "hello" } },

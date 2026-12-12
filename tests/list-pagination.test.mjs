@@ -4,17 +4,14 @@ import assert from "node:assert/strict";
 import { readFile, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { DEFAULT_MAX_BYTES } from "@earendil-works/pi-coding-agent";
-import { createJiti } from "jiti";
-
-const jiti = createJiti(import.meta.url, { interopDefault: true });
-const { registerModelsRouter } = await jiti.import("../extensions/model.ts");
-const { registerCommandsRouter } = await jiti.import("../extensions/commands.ts");
+import { registerCommandsRouter, registerModelsRouter } from "./helpers.mjs";
 
 const models = Array.from({ length: 45 }, (_, i) => ({
 	provider: i % 3 === 0 ? "special" : "regular",
 	id: `model-${44 - i}`,
 	name: i % 2 === 0 ? "Reviewer" : "Writer",
 	contextWindow: 10000,
+	...(i % 3 === 1 ? { reasoning: true } : i % 3 === 2 ? { reasoning: false } : {}),
 }));
 const commands = models.map((model, i) => ({
 	invocationName: `command-${44 - i}:1`,
@@ -58,8 +55,9 @@ function checkPage(result, kind, items, total, offset, limit) {
 	const text = result.content[0].text;
 	const rows = text.split("\n").filter(line => line.startsWith(kind === "models" ? "- " : "/"));
 	assert.equal(rows.length, items.length);
-	items.forEach((item, i) => assert.ok(rows[i].startsWith(kind === "models"
-		? `- ${item.provider}/${item.id} ` : `/${item.invocationName} `)));
+	items.forEach((item, i) => assert.equal(rows[i], kind === "models"
+		? `- ${item.provider}/${item.id} context=${item.contextWindow} reasoning=${item.reasoning ?? false}`
+		: `/${item.invocationName} — ${item.description} (${item.sourceInfo.source})`));
 	const remaining = total - offset - items.length;
 	if (remaining > 0) {
 		assert.ok(text.endsWith(`[${remaining} more results. Use offset=${offset + items.length} to continue.]`));
@@ -135,12 +133,23 @@ for (const kind of ["models", "commands"]) {
 test("models.list scopes before filtering and pagination, retaining configured order", async () => {
 	const scoped = [models[20], models[3], models[8], models[2]];
 	const { list } = setup("models", models, scoped);
-	const result = await list({ filter: "Reviewer", offset: 1, limit: 1 });
-	checkPage(result, "models", [models[8]], 3, 1, 1);
-	assert.equal(result.details.scope, "scoped");
+	for (const params of [{}, { scope: "scoped" }]) {
+		const result = await list({ ...params, filter: "Reviewer", offset: 1, limit: 1 });
+		checkPage(result, "models", [models[8]], 3, 1, 1);
+		assert.equal(result.details.scope, "scoped");
+	}
 	const all = await list({ scope: "all", filter: "Reviewer", offset: 1, limit: 1 });
 	checkPage(all, "models", [models[2]], 23, 1, 1);
 	assert.equal(all.details.scope, "all");
+});
+
+test("models.list paginates catalogs larger than the 200-item page cap", async () => {
+	const large = Array.from({ length: 205 }, (_, i) => ({ provider: "p", id: `m-${i}`, name: `M ${i}`, contextWindow: 10000, reasoning: false }));
+	const { list } = setup("models", large);
+	const page = await list({ scope: "all" });
+	checkPage(page, "models", large.slice(0, 20), 205, 0, 20);
+	assert.equal(page.details.scope, "all");
+	checkPage(await list({ scope: "all", limit: 999 }), "models", large.slice(0, 200), 205, 0, 200);
 });
 
 test("models.list filters provider and ID; commands.list filters invocation names", async () => {
