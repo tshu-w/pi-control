@@ -44,7 +44,7 @@ export function registerModelsRouter(pi: ExtensionAPI) {
 		label: "Models",
 		description: "List available models, switch the active model, or consult another model. switch takes effect after the current turn. consult returns a one-shot response without tools or a change to the active model.",
 		promptSnippet: "List, switch, or consult models",
-		promptGuidelines: ["Prefer scoped models; use scope='all' only when the user asks or scoped results are insufficient."],
+		promptGuidelines: ["Prefer scoped models; use scope='all' only when the user asks or scoped results are insufficient.", "Use models(action='switch') only when asked to."],
 		parameters: Type.Object({
 			action: stringEnum(["list", "switch", "consult"] as const, { description: "Action to perform" }),
 			model: Type.Optional(Type.String({ description: "Model for switch or consult as provider/modelId (required for both)." })),

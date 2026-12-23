@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `models` guides the model to switch models only when asked.
+
 ## [0.4.0] - 2026-12-12
 
 ### Changed

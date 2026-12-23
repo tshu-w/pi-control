@@ -213,3 +213,11 @@ test("a provider prefix selects the provider, also for model IDs that contain a 
 	}
 	assert.equal(hasPending(ctx), false);
 });
+
+test("models guides the model to switch only when asked", () => {
+	const { tool } = register();
+	assert.deepEqual(tool.promptGuidelines, [
+		"Prefer scoped models; use scope='all' only when the user asks or scoped results are insufficient.",
+		"Use models(action='switch') only when asked to.",
+	]);
+});
